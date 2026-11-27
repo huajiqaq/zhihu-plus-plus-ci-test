@@ -47,7 +47,7 @@ import platform.AVFoundation.AVCaptureDeviceWasDisconnectedNotification
 import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AVFoundation.requestAccessForMediaType
-import platform.AudioToolbox.kAudioFormatMPEG4AAC
+import platform.CoreAudioTypes.kAudioFormatMPEG4AAC
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSError
