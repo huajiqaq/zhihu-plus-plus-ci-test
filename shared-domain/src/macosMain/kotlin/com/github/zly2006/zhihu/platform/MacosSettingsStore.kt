@@ -19,6 +19,7 @@
 
 package com.github.zly2006.zhihu.platform
 
+import platform.Foundation.NSDataWritingAtomic
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSRecursiveLock
 import platform.Foundation.NSString
@@ -26,6 +27,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
+import platform.Foundation.writeToURL
 
 /** 同一物理文件共用设置实例，避免独立消费者用过期快照相互覆盖。 */
 private val macosSettingsStores = mutableMapOf<String, SettingsStore>()
@@ -174,7 +176,7 @@ private class MacosPropertiesFile(
         val data = checkNotNull(NSString.create(string = text).dataUsingEncoding(NSUTF8StringEncoding)) {
             "无法编码 macOS 设置"
         }
-        check(data.writeToFile(filePath, atomically = true)) {
+        check(data.writeToURL(NSURL.fileURLWithPath(filePath), NSDataWritingAtomic, null)) {
             "无法保存 macOS 设置"
         }
     }

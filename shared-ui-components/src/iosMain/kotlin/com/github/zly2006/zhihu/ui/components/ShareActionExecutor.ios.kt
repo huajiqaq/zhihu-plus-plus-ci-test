@@ -31,6 +31,8 @@ import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState.UIApplicationStateActive
+import platform.UIKit.endEditing
+import platform.UIKit.popoverPresentationController
 
 @Composable
 @OptIn(ExperimentalForeignApi::class)
