@@ -65,6 +65,7 @@ Time for a break.</string>
     <string name="bridge_cookie_attributes_unsupported">The manager could not preserve the required HttpOnly, Secure and host-only cookie attributes. QR sign-in was stopped; use official-page sign-in.</string>
     <string name="bridge_gesture_required">The click authorization expired or the installed bridge is outdated. Update the bridge, reload and press the authorization button again.</string>
     <string name="browser_file_read_failed">The browser could not read the selected file.</string>
+    <string name="browser_direct_http_failed">The browser could not complete the request. Check the server’s CORS configuration, HTTPS/TLS certificate, and network connection; the browser did not expose a more specific cause.</string>
     <string name="web_html_download_requested">Download requested: %1$s. Check your browser’s downloads.</string>
     <string name="web_html_download_with_linked_images">Download requested: %1$s. %2$d images still need an internet connection. Check your browser’s downloads.</string>
     <string name="web_export_resource_failed">The browser could not read an export resource.</string>
@@ -108,6 +109,15 @@ Time for a break.</string>
     <string name="export_error_detail">Export failed: %1$s</string>
     <string name="export_exported_date">Exported: %1$s</string>
     <string name="export_failed">Export failed</string>
+    <string name="export_cleanup_failed">The file was delivered, but temporary resources could not be cleaned up.</string>
+    <string name="photos_permission_denied">Allow adding photos in system settings to save this image.</string>
+    <string name="image_saved_to_photos">Image saved to Photos.</string>
+    <string name="file_saved_to_files">File exported to the selected location.</string>
+    <string name="file_shared">File handed to the selected sharing service.</string>
+    <string name="export_host_unavailable">No active window is available for saving or sharing. Return to the app and try again.</string>
+    <string name="export_too_large">This content exceeds the export size limit. Nothing has been truncated or saved.</string>
+    <string name="export_storage_insufficient">Not enough free storage to finish the export.</string>
+    <string name="export_render_failed">Could not render the complete content for export.</string>
     <string name="export_loading">Loading collection items</string>
     <string name="export_no_articles">No answers or articles could be exported. Skipped: %1$d. Failed: %2$d.</string>
     <string name="export_progress">Exporting %1$d of %2$d</string>
@@ -256,6 +266,11 @@ Time for a break.</string>
     <string name="server_profile_incomplete">The server returned an incomplete profile.</string>
     <string name="session_expired_http">Your session expired. Sign in again (HTTP %1$d).</string>
     <string name="share_image">Share image</string>
+    <string name="desktop_file_share_unsupported">System file sharing is not supported in this desktop environment. Use Save image instead.</string>
+    <string name="desktop_file_share_unavailable">This installation is missing the system file-sharing component. Reinstall the full desktop app.</string>
+    <string name="desktop_export_images_adjusted">Images resized for export: %1$d. Images replaced with a visible warning: %2$d.</string>
+    <string name="desktop_export_image_too_large">This image exceeds the safe decoding size.</string>
+    <string name="desktop_export_image_unsupported">The desktop renderer cannot safely decode this image format.</string>
     <string name="sticker_invalid_response">Could not read the sticker upload response.</string>
     <string name="sticker_not_returned">The server did not return the uploaded sticker.</string>
     <string name="sticker_remove_failed">Could not remove saved sticker: %1$s</string>

@@ -48,11 +48,13 @@ actual val nativeIsDesktop: Boolean = false
 
 actual val platformName: String = "iOS"
 
-actual val isAigcVoteSupported: Boolean = false
+actual val isAigcVoteSupported: Boolean = true
 
 actual val isPageTurnSupported: Boolean = true
 
 actual val isAnswerSwipeSupported: Boolean = true
+
+actual val defaultAnswerSwitchMode: String = "vertical"
 
 @Composable
 @OptIn(ExperimentalForeignApi::class)

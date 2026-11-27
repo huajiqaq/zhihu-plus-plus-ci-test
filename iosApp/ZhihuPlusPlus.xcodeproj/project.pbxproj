@@ -27,6 +27,7 @@
 				370000000000000000000023 /* Frameworks */,
 				370000000000000000000024 /* Resources */,
 				370000000000000000000025 /* Emoji resources */,
+				370000000000000000000026 /* Export resources */,
 			);
 			buildRules = ();
 			dependencies = ();
@@ -47,6 +48,8 @@
 				37000000000000000000000B /* aboutlibraries.json */,
 				37000000000000000000000C /* emoji_mapping.json */,
 				37000000000000000000000D /* emojis */,
+				370000000000000000000019 /* article_export_template.html */,
+				37000000000000000000001A /* footnotes.js */,
 				370000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -70,6 +73,10 @@
 		370000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		370000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		370000000000000000000018 /* Localized app name */ = {isa = PBXBuildFile; fileRef = 370000000000000000000015; };
+		370000000000000000000019 /* article_export_template.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = "../shared-domain/src/commonMain/resources/article_export_template.html"; sourceTree = "<group>"; };
+		37000000000000000000001A /* footnotes.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../shared-domain/src/commonMain/resources/footnotes.js"; sourceTree = "<group>"; };
+		37000000000000000000001B /* Export template */ = {isa = PBXBuildFile; fileRef = 370000000000000000000019; };
+		37000000000000000000001C /* Export footnotes */ = {isa = PBXBuildFile; fileRef = 37000000000000000000001A; };
 		370000000000000000000021 /* Build Shared */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -95,6 +102,15 @@
 			dstSubfolderSpec = 7;
 			files = (370000000000000000000013, 370000000000000000000014);
 			name = "Emoji resources";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		370000000000000000000026 /* Export resources */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = export;
+			dstSubfolderSpec = 7;
+			files = (37000000000000000000001B, 37000000000000000000001C);
+			name = "Export resources";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		370000000000000000000031 = {isa = XCConfigurationList; buildConfigurations = (370000000000000000000033, 370000000000000000000034); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };

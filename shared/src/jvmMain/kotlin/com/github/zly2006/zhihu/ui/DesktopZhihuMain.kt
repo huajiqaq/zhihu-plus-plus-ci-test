@@ -39,6 +39,7 @@ import com.github.zly2006.zhihu.navigation.rememberAppNavHost
 import com.github.zly2006.zhihu.notification.JvmSystemNotificationHost
 import com.github.zly2006.zhihu.notification.LocalJvmNotificationWindow
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
+import com.github.zly2006.zhihu.reading.ReadingPlayerHost
 import com.github.zly2006.zhihu.ui.components.LocalPageTurnDispatcher
 import com.github.zly2006.zhihu.ui.components.PageTurnDispatcher
 import com.github.zly2006.zhihu.ui.components.PageTurnFab
@@ -50,6 +51,11 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun DesktopZhihuMain() {
+    ReadingPlayerHost { DesktopMainContent() }
+}
+
+@Composable
+private fun DesktopMainContent() {
     val navHost = rememberAppNavHost(MainTabs)
     val pageTurnDispatcher = remember { PageTurnDispatcher() }
     val tabsState = rememberZhihuMainTabsState()

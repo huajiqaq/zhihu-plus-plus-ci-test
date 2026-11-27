@@ -21,9 +21,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -40,7 +38,6 @@ import com.github.zly2006.zhihu.platform.nativeBundledResourcePath
 import com.github.zly2006.zhihu.platform.nativeIsDesktop
 import com.github.zly2006.zhihu.platform.platformName
 import com.github.zly2006.zhihu.platform.rememberSystemUrlOpener
-import com.github.zly2006.zhihu.platform.rememberUserMessageSink
 import com.github.zly2006.zhihu.viewmodel.NativePaginationEnvironment
 import com.github.zly2006.zhihu.viewmodel.NotificationEnvironment
 import com.github.zly2006.zhihu.viewmodel.filter.encodeBlocklistBackup
@@ -50,9 +47,6 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSString
@@ -62,36 +56,10 @@ import platform.Foundation.dataUsingEncoding
 import org.jetbrains.skia.Image as SkiaImage
 
 @Composable
-actual fun rememberArticleTtsState(): TtsState = NativeArticleSpeechController.currentState
+actual fun rememberArticleTtsState(): TtsState = rememberContinuousArticleTtsState()
 
 @Composable
-actual fun rememberArticleSpeechToggler(): (String, String) -> Unit {
-    val userMessages = rememberUserMessageSink()
-    val coroutineScope = rememberCoroutineScope()
-    val ttsState = NativeArticleSpeechController.currentState
-    return { title, content ->
-        if (ttsState.isSpeaking) {
-            NativeArticleSpeechController.stopSpeaking()
-        } else if (ttsState !in listOf(TtsState.Error, TtsState.Uninitialized, TtsState.Initializing)) {
-            coroutineScope.launch {
-                try {
-                    val textToRead = withContext(Dispatchers.Default) { articleSpeechText(title, content) }
-                    if (textToRead.isNotBlank()) {
-                        if (NativeArticleSpeechController.startSpeaking(textToRead)) {
-                            userMessages.showMessage(ReaderStrings.speechStarted(title))
-                        } else {
-                            userMessages.showMessage(ReaderStrings.speechStartFailed)
-                        }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    userMessages.showMessage(ReaderStrings.speechFailed(e.message.orEmpty()))
-                }
-            }
-        }
-    }
-}
+actual fun rememberArticleSpeechToggler(): (String, String) -> Unit = rememberContinuousArticleSpeechToggler()
 
 @Composable
 actual fun rememberArticleBrowserOpener(): (Article) -> Unit {

@@ -30,6 +30,6 @@ actual fun rememberImagePickerLauncher(onPicked: (PickedImage) -> Unit): ImagePi
         title = EditorStrings.chooseImage,
         mimeTypes = listOf("image/jpeg", "image/png", "image/gif", "image/webp"),
         extensions = listOf("jpg", "jpeg", "png", "gif", "webp"),
-    ) { name, bytes -> onPicked(PickedImage(bytes, mimeType = null, fileName = name)) }
+    ) { name, bytes -> onPicked(PickedImage(bytes, mimeType = guessMimeTypeFromFileName(name), fileName = name)) }
     return remember(pick) { ImagePickerLauncher(pick) }
 }

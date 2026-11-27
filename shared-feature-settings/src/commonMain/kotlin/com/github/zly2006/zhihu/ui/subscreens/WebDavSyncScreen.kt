@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.zly2006.zhihu.account.DEFAULT_ZHIHU_USER_AGENT
+import com.github.zly2006.zhihu.account.createDirectHttpClient
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.data.installZhihuCommonClientConfig
 import com.github.zly2006.zhihu.i18n.SettingsStrings
@@ -79,20 +80,6 @@ const val WEBDAV_STATUS_TAG = "webdav:status"
 @Composable
 fun WebDavSyncScreen() {
     val accountStore = rememberZhihuAccountStore()
-    if (accountStore.usesBrowserSession) {
-        AppSettingsPage(
-            title = SettingsStrings.webdavSync,
-            onBack = LocalNavigator.current.onNavigateBack,
-            backTag = WEBDAV_SYNC_BACK_BUTTON_TAG,
-        ) {
-            SettingItem(
-                title = { Text(SettingsStrings.browserNoWebdav) },
-                description = { Text(SettingsStrings.browserWebdavPrivacy) },
-                enabled = false,
-            )
-        }
-        return
-    }
     val settings = rememberSettingsStore()
     val notificationSettings = rememberNotificationSettingsStore()
     val database = remember { getContentFilterDatabase() }
@@ -101,10 +88,15 @@ fun WebDavSyncScreen() {
             settings = settings,
             database = database,
             notificationSettings = notificationSettings,
-            client = HttpClient(accountStore.engine) {
-                installZhihuCommonClientConfig(mutableMapOf(), DEFAULT_ZHIHU_USER_AGENT, enableCookies = false)
-                // WebDAV 的 Basic 凭据不能随 Location 转发到其他地址。
-                followRedirects = false
+            persistConnectionConfig = !accountStore.usesBrowserSession,
+            client = if (accountStore.usesBrowserSession) {
+                createDirectHttpClient()
+            } else {
+                HttpClient(accountStore.engine) {
+                    installZhihuCommonClientConfig(mutableMapOf(), DEFAULT_ZHIHU_USER_AGENT, enableCookies = false)
+                    // WebDAV 的 Basic 凭据不能随 Location 转发到其他地址。
+                    followRedirects = false
+                }
             },
         )
     }
@@ -123,6 +115,12 @@ fun WebDavSyncScreen() {
         backTag = WEBDAV_SYNC_BACK_BUTTON_TAG,
         pageTurnEnabled = !confirmRestore,
     ) {
+        if (accountStore.usesBrowserSession) {
+            SettingItem(
+                title = { Text(SettingsStrings.webdavSync) },
+                description = { Text(SettingsStrings.browserWebdavDescription) },
+            )
+        }
         val running = viewModel.runningLabel
         val status = viewModel.status
         AnimatedVisibility(visible = running != null || status != null) {

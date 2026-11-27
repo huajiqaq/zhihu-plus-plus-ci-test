@@ -69,6 +69,7 @@ import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.navigation.ArticleType
 import com.github.zly2006.zhihu.navigation.LocalNavigator
 import com.github.zly2006.zhihu.platform.PlatformBackHandler
+import com.github.zly2006.zhihu.platform.defaultAnswerSwitchMode
 import com.github.zly2006.zhihu.platform.isAnswerSwipeSupported
 import com.github.zly2006.zhihu.platform.isArticleHtmlExportSupported
 import com.github.zly2006.zhihu.platform.isArticleImageExportSupported
@@ -166,7 +167,7 @@ fun ArticleScreen(
         getBoolean("autoHideArticleBottomBar", true)
     }
     val configuredAnswerSwitchMode by rememberObservedSetting(settings, "answerSwitchMode") {
-        getString("answerSwitchMode", "vertical")
+        getString("answerSwitchMode", defaultAnswerSwitchMode)
     }
     val answerSwitchMode = configuredAnswerSwitchMode.takeIf { isAnswerSwipeSupported } ?: "off"
     val answerSwitchSensitivity by rememberObservedSetting(settings, ANSWER_SWITCH_SENSITIVITY_PREFERENCE_KEY) {

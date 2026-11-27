@@ -159,6 +159,10 @@ kotlin {
             implementation(libs.zxing.core)
             implementation(libs.ktor.client.cio)
             implementation(libs.kotlinx.coroutines.swing)
+            // 录音只使用 FFmpeg；JavaCV 的默认传递依赖还包含 OpenCV 和各相机 SDK。
+            implementation("org.bytedeco:javacv:${libs.versions.javacv.get()}") { isTransitive = false }
+            implementation("org.bytedeco:ffmpeg:${libs.versions.ffmpeg.get()}") { isTransitive = false }
+            implementation("org.bytedeco:javacpp:${libs.versions.javacpp.get()}") { isTransitive = false }
         }
         findByName("macosMain")?.dependencies {
             implementation(libs.ktor.client.darwin)

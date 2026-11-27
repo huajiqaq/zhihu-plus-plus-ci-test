@@ -505,6 +505,19 @@ class PrivateMessageViewModel(
         isSending = true
         errorText = null
         return try {
+            val owner = environment.accountClient
+            if (owner?.accountStore?.usesBrowserSession == true) {
+                val body = owner.sendBrowserMessage(peerId, content)
+                currentCoroutineContext().ensureActive()
+                if (!isCurrentAccount(environment, client)) return false
+                val message = ZhihuJson.decodeJson<ZhihuPrivateMessage>(ZhihuJson.json.parseToJsonElement(body))
+                if (message.id.isBlank()) throw DisplayFailure { DomainStrings.messageUnconfirmed }
+                if (allData.none { it.stableId == message.stableId }) {
+                    allData.add(0, message)
+                    pendingSentIds.add(message.stableId)
+                }
+                return true
+            }
             val encryptedBody = run {
                 val form = Parameters
                     .build {

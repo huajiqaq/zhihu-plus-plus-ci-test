@@ -145,6 +145,9 @@
     <string name="recording_read_failed">Could not read the recording</string>
     <string name="recording_too_short">The recording is too short</string>
     <string name="recording_start_failed">Could not start recording</string>
+    <string name="recording_failed">Recording failed: %1$s</string>
+    <string name="recording_interrupted">Recording was interrupted. Record the message again when the microphone is available.</string>
+    <string name="recording_finishing">Preparing the recording…</string>
     <string name="microphone_permission_required">Microphone permission is required to record voice comments</string>
     <string name="voice_upload_failed">Voice upload failed: %1$s</string>
     <string name="voice_playback_failed">Could not play the voice message</string>

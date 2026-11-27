@@ -279,14 +279,16 @@ fun WritePinScreen(destination: WritePin = WritePin()) {
             runCatching {
                 val payload = buildPinContentPayload(draft.title.trim(), compilePinMarkdown(draft.content), draft.images)
                 val xsrf = environment.authenticatedCookies()["_xsrf"]
-                    ?: error(if (publish) ContentStrings.pinPublishXsrfMissing else ContentStrings.pinSaveXsrfMissing)
+                check(accountClient.accountStore.usesBrowserSession && accountClient.load().login || xsrf != null) {
+                    if (publish) ContentStrings.pinPublishXsrfMissing else ContentStrings.pinSaveXsrfMissing
+                }
                 if (account.client !== accountClient) return@launch
                 if (publish) {
                     val response = environment
                         .postSigned("https://www.zhihu.com/api/v4/content/publish") {
                             contentType(ContentType.Application.Json)
                             header(HttpHeaders.Referrer, "https://www.zhihu.com/")
-                            header("x-xsrftoken", xsrf)
+                            xsrf?.let { header("x-xsrftoken", it) }
                             setBody(PinContentRequest(data = payload))
                         }.raiseForStatus()
                         .json<DataHolder.ContentPublishResponse>()
@@ -300,7 +302,7 @@ fun WritePinScreen(destination: WritePin = WritePin()) {
                         .postSigned("https://api.zhihu.com/content/drafts") {
                             contentType(ContentType.Application.Json)
                             header(HttpHeaders.Referrer, "https://www.zhihu.com/")
-                            header("x-xsrftoken", xsrf)
+                            xsrf?.let { header("x-xsrftoken", it) }
                             setBody(PinContentRequest(data = payload))
                         }.raiseForStatus()
                     null

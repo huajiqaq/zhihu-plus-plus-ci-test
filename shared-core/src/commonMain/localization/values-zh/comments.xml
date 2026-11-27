@@ -141,6 +141,9 @@
     <string name="recording_read_failed">读取录音失败</string>
     <string name="recording_too_short">录音时间太短</string>
     <string name="recording_start_failed">无法开始录音</string>
+    <string name="recording_failed">录音失败：%1$s</string>
+    <string name="recording_interrupted">录音已中断，请在麦克风可用后重新录制</string>
+    <string name="recording_finishing">正在处理录音…</string>
     <string name="microphone_permission_required">需要麦克风权限才能录制语音评论</string>
     <string name="voice_upload_failed">语音上传失败：%1$s</string>
     <string name="voice_playback_failed">语音播放失败</string>

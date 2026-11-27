@@ -41,15 +41,9 @@ import com.github.zly2006.zhihu.viewmodel.filter.BlockedQuestionAuthor
 import com.github.zly2006.zhihu.viewmodel.filter.BlockedUser
 import com.github.zly2006.zhihu.viewmodel.filter.getContentFilterDatabase
 import io.ktor.client.HttpClient
-import java.awt.image.BufferedImage
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import javax.imageio.IIOImage
-import javax.imageio.ImageIO
-import javax.imageio.ImageWriteParam
-import javax.swing.JEditorPane
-import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -170,27 +164,17 @@ class DesktopPaginationEnvironment(
             .bufferedReader(Charsets.UTF_8)
             .use { it.readText() }
 
-    override fun saveHtmlToDownloads(
-        displayName: String,
-        htmlContent: String,
-    ): String {
-        val downloadsDir = desktopZhihuDownloadsDir()
-        val file = File(downloadsDir, displayName)
-        file.writeText(htmlContent)
-        return file.absolutePath
-    }
+    override suspend fun exportHtml(
+        content: DataHolder.Content,
+        includeAppAttribution: Boolean,
+    ): ArticleExportResult = exportDesktopHtml(content, includeAppAttribution)
 
-    override fun saveImageToMediaStore(
-        displayName: String,
-        bitmap: Any,
-    ) {
-        val downloadsDir = desktopZhihuDownloadsDir()
-        val file = File(downloadsDir, displayName)
-        writeJpegImage(file, (bitmap as BufferedImage).toJpegImage())
-    }
-
-    override fun articleImageExportRenderer(): ArticleImageExportRenderer =
-        DesktopArticleExportRenderer()
+    override suspend fun exportImage(
+        content: DataHolder.Content,
+        includeAppAttribution: Boolean,
+        extraSectionsHtml: String,
+        includeComments: Boolean,
+    ): ArticleExportResult = exportDesktopImage(content, includeAppAttribution, extraSectionsHtml, includeComments)
 
     override suspend fun exportCollectionItemsToHtmlZip(
         collectionTitle: String,
@@ -292,111 +276,6 @@ class DesktopPaginationEnvironment(
     override suspend fun handleCollectionExportFailure(error: Exception) {
         AppLog.e("CollectionContentViewModel", "Failed to export collection HTML zip", error)
     }
-}
-
-private data class DesktopPreparedExportContent(
-    val htmlContent: String,
-) : PreparedArticleExportContent
-
-private class DesktopArticleExportRenderer : ArticleImageExportRenderer {
-    override suspend fun prepareExportWebView(
-        htmlContent: String,
-        timeoutMs: Long,
-    ): PreparedArticleExportContent = DesktopPreparedExportContent(htmlContent)
-
-    override suspend fun captureExportBitmap(preparedWebView: PreparedArticleExportContent): Any =
-        withContext(Dispatchers.IO) {
-            preparedWebView as DesktopPreparedExportContent
-            renderHtmlToImage(preparedWebView.htmlContent)
-        }
-
-    override suspend fun destroyExportWebView(preparedWebView: PreparedArticleExportContent) = Unit
-
-    override fun recycleExportBitmap(bitmap: Any) = Unit
-
-    private fun renderHtmlToImage(htmlContent: String): BufferedImage = runOnSwingThread {
-        val viewportWidthPx = 900
-        val editorPane = JEditorPane("text/html", htmlContent).apply {
-            isEditable = false
-            putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
-            setSize(viewportWidthPx, Int.MAX_VALUE / 4)
-        }
-        val preferredSize = editorPane.preferredSize
-        val contentHeightPx = preferredSize.height.coerceAtLeast(1)
-        editorPane.setSize(viewportWidthPx, contentHeightPx)
-        editorPane.validate()
-
-        BufferedImage(
-            viewportWidthPx,
-            contentHeightPx,
-            BufferedImage.TYPE_INT_ARGB,
-        ).also { image ->
-            val graphics = image.createGraphics()
-            try {
-                graphics.color = java.awt.Color.WHITE
-                graphics.fillRect(0, 0, viewportWidthPx, contentHeightPx)
-                editorPane.paint(graphics)
-            } finally {
-                graphics.dispose()
-            }
-        }
-    }
-}
-
-private fun BufferedImage.toJpegImage(): BufferedImage {
-    if (type == BufferedImage.TYPE_INT_RGB) {
-        return this
-    }
-    return BufferedImage(width, height, BufferedImage.TYPE_INT_RGB).also { image ->
-        val graphics = image.createGraphics()
-        try {
-            graphics.color = java.awt.Color.WHITE
-            graphics.fillRect(0, 0, width, height)
-            graphics.drawImage(this, 0, 0, null)
-        } finally {
-            graphics.dispose()
-        }
-    }
-}
-
-private fun writeJpegImage(file: File, image: BufferedImage) {
-    val writers = ImageIO.getImageWritersByFormatName("jpg")
-    if (!writers.hasNext()) {
-        throw IllegalStateException(DomainStrings.jpegWriterMissing)
-    }
-    val writer = writers.next()
-    ImageIO.createImageOutputStream(file).use { output ->
-        writer.output = output
-        try {
-            val params = writer.defaultWriteParam
-            if (params.canWriteCompressed()) {
-                params.compressionMode = ImageWriteParam.MODE_EXPLICIT
-                params.compressionQuality = 0.80f
-            }
-            writer.write(null, IIOImage(image, null, null), params)
-        } finally {
-            writer.dispose()
-        }
-    }
-}
-
-private fun <T> runOnSwingThread(block: () -> T): T {
-    if (SwingUtilities.isEventDispatchThread()) {
-        return block()
-    }
-
-    var value: Any? = null
-    var error: Throwable? = null
-    SwingUtilities.invokeAndWait {
-        try {
-            value = block()
-        } catch (throwable: Throwable) {
-            error = throwable
-        }
-    }
-    error?.let { throw it }
-    @Suppress("UNCHECKED_CAST")
-    return value as T
 }
 
 private suspend fun CollectionItem.resolveDesktopExportContent(

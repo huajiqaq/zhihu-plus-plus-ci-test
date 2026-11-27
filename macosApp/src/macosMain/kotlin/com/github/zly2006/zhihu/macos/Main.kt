@@ -28,6 +28,7 @@ import com.github.zly2006.zhihu.account.createNativeAccountStore
 import com.github.zly2006.zhihu.i18n.HostStrings
 import com.github.zly2006.zhihu.notification.installAppleSystemNotificationDelegate
 import com.github.zly2006.zhihu.platform.MacosBackNavigationHost
+import com.github.zly2006.zhihu.platform.NativeFileDeliveryHost
 import com.github.zly2006.zhihu.platform.applySavedAppLanguage
 import com.github.zly2006.zhihu.platform.isMacosQuitOnWindowCloseEnabled
 import com.github.zly2006.zhihu.platform.platformSettingsStore
@@ -81,18 +82,20 @@ fun main() {
                     ZhihuTheme {
                         CompositionLocalProvider(LocalZhihuAccountStore provides accountStore) {
                             MacosUserMessageHost {
-                                MacosZhihuMain(
-                                    onNotificationOpen = {
-                                        if (window.miniaturized) window.deminiaturize(null)
-                                        window.makeKeyAndOrderFront(null)
-                                        application.activateIgnoringOtherApps(true)
-                                    },
-                                ) { chrome, content ->
-                                    MacosNativeWindowChrome(
-                                        window = window,
-                                        chrome = chrome,
-                                        content = content,
-                                    )
+                                NativeFileDeliveryHost(window) {
+                                    MacosZhihuMain(
+                                        onNotificationOpen = {
+                                            if (window.miniaturized) window.deminiaturize(null)
+                                            window.makeKeyAndOrderFront(null)
+                                            application.activateIgnoringOtherApps(true)
+                                        },
+                                    ) { chrome, content ->
+                                        MacosNativeWindowChrome(
+                                            window = window,
+                                            chrome = chrome,
+                                            content = content,
+                                        )
+                                    }
                                 }
                             }
                         }

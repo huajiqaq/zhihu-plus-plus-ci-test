@@ -41,7 +41,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
@@ -319,33 +321,52 @@ suspend fun inlineArticleExportImagesForOfflineHtml(
     includeImages: Boolean = true,
     useOriginalOnImageFetchFailure: Boolean = false,
     replaceFailedImagesWithPlaceholder: Boolean = false,
+    maxTotalImageBytes: Long = Long.MAX_VALUE,
+    validateImage: suspend (bytes: ByteArray, mimeType: String) -> Unit = { _, _ -> },
 ): String = HttpClient(httpClient.engine) {
     followRedirects = false
     install(HttpTimeout) { requestTimeoutMillis = ARTICLE_EXPORT_IMAGE_TIMEOUT_MS }
 }.use { imageClient ->
+    require(maxTotalImageBytes > 0)
+    val budgetLock = Mutex()
+    var totalImageBytes = 0L
     inlineArticleExportImagesInHtml(
         html = html,
         includeImages = includeImages,
         useOriginalOnImageFetchFailure = useOriginalOnImageFetchFailure,
         replaceFailedImagesWithPlaceholder = replaceFailedImagesWithPlaceholder,
     ) { imageUrl ->
-        fetchArticleExportImageDataUrl(imageClient, imageUrl)
+        val image = downloadArticleExportImage(imageClient, imageUrl)
+        budgetLock.withLock {
+            totalImageBytes += image.bytes.size
+            if (totalImageBytes > maxTotalImageBytes) throw ArticleExportBudgetExceeded()
+        }
+        validateImage(image.bytes, image.mimeType)
+        "data:${image.mimeType};base64,${Base64.Default.encode(image.bytes)}"
     }
 }
 
-private suspend fun fetchArticleExportImageDataUrl(
+internal data class ArticleExportImageDownload(val bytes: ByteArray, val mimeType: String)
+
+/** 资源预算不足不能降级为坏图占位，否则会把不完整导出误报为成功。 */
+internal class ArticleExportBudgetExceeded : IllegalStateException(DomainStrings.exportTooLarge)
+
+/** 调用方提供无凭据且禁用自动重定向的客户端，共用图片导出协议与整链期限。 */
+internal suspend fun downloadArticleExportImage(
     httpClient: HttpClient,
     imageUrl: String,
-): String {
+    maxBytes: Int = ARTICLE_EXPORT_IMAGE_MAX_BYTES,
+): ArticleExportImageDownload {
+    require(maxBytes in 1..ARTICLE_EXPORT_IMAGE_MAX_BYTES)
     var currentUrl = requireNotNull(safeArticleExportUrl(imageUrl, image = true)) { "Unsupported export image URL" }
     require(!currentUrl.startsWith("data:", ignoreCase = true)) { "Inline images do not need downloading" }
     // 整条重定向链共用期限，不能每跳重新获得完整下载预算。
     return withTimeoutOrNull(ARTICLE_EXPORT_IMAGE_TIMEOUT_MS) {
         val visitedUrls = mutableSetOf<String>()
-        var dataUrl: String? = null
-        while (dataUrl == null) {
+        var downloaded: ArticleExportImageDownload? = null
+        while (downloaded == null) {
             check(visitedUrls.add(currentUrl.substringBefore('#'))) { "Export image redirect loop" }
-            dataUrl = httpClient.prepareGet(currentUrl).execute { response ->
+            downloaded = httpClient.prepareGet(currentUrl).execute { response ->
                 if (response.status.value in setOf(301, 302, 303, 307, 308)) {
                     check(visitedUrls.size <= ARTICLE_EXPORT_IMAGE_MAX_REDIRECTS) { "Too many export image redirects" }
                     currentUrl = requireNotNull(
@@ -357,8 +378,8 @@ private suspend fun fetchArticleExportImageDataUrl(
                     if (!response.status.isSuccess()) {
                         throw IllegalStateException(DomainStrings.downloadImageStatus(response.status.value))
                     }
-                    val bytes = response.bodyAsChannel().readBuffer(ARTICLE_EXPORT_IMAGE_MAX_BYTES.toLong() + 1).readByteArray()
-                    require(bytes.size <= ARTICLE_EXPORT_IMAGE_MAX_BYTES) { "Export image exceeds 32 MiB" }
+                    val bytes = response.bodyAsChannel().readBuffer(maxBytes.toLong() + 1).readByteArray()
+                    require(bytes.size <= maxBytes) { "Export image exceeds the per-image limit" }
                     if (bytes.isEmpty()) {
                         throw IllegalStateException(DomainStrings.emptyImage)
                     }
@@ -370,12 +391,12 @@ private suspend fun fetchArticleExportImageDataUrl(
                     require(mimeType in setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/avif", "image/heic", "image/heif")) {
                         "Unsupported export image type"
                     }
-                    // SVG 只作为 img 的 data 资源使用，不插入 DOM，也不以 iframe/object 打开。
-                    "data:$mimeType;base64,${Base64.Default.encode(bytes)}"
+                    // SVG 仍只能作为 img 的 data 资源使用，不插入 DOM，也不以 iframe/object 打开。
+                    ArticleExportImageDownload(bytes, mimeType)
                 }
             }
         }
-        dataUrl
+        downloaded
     } ?: throw IllegalStateException(DomainStrings.renderTimedOut)
 }
 
@@ -570,6 +591,7 @@ suspend fun inlineArticleExportImages(
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
+                        if (error is ArticleExportBudgetExceeded) throw error
                         when {
                             replaceFailedImagesWithPlaceholder -> null
                             useOriginalOnImageFetchFailure -> imageUrl

@@ -27,23 +27,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationEventHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.github.zly2006.zhihu.account.ZhihuAccountStore
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.viewmodel.filter.FilterableContent
 import com.github.zly2006.zhihu.viewmodel.filter.KeywordSemanticMatcher
-import io.ktor.client.call.body
-import io.ktor.client.request.get
-import kotlin.time.Clock
-import kotlinx.cinterop.BetaInteropApi
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.usePinned
+import com.github.zly2006.zhihu.viewmodel.ArticleExportResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
-import platform.Foundation.NSData
-import platform.Foundation.NSFileManager
-import platform.Foundation.dataWithBytes
 
 @Composable
 actual fun isSoftwareKeyboardVisible(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -59,15 +50,17 @@ actual fun rememberImageSaver(): ImageSaver {
     val scope = rememberCoroutineScope()
     val userMessages = rememberUserMessageSink()
     val accountStore = rememberZhihuAccountStore()
-    return remember(scope, userMessages, accountStore) {
+    val delivery = LocalNativeFileDelivery.current
+    return remember(scope, userMessages, accountStore, delivery) {
         object : ImageSaver {
             override fun invoke(url: String) {
                 scope.launch {
-                    runCatching {
-                        saveNativeImageToDownloads(accountStore, url)
-                    }.onSuccess { filePath ->
-                        userMessages.showShortMessage(DomainStrings.imageSavedTo(filePath))
-                    }.onFailure { error ->
+                    try {
+                        val result = deliverNativeImage(accountStore.client.httpClient(), url, requireNativeFileDelivery(delivery), share = false)
+                        if (result is ArticleExportResult.Completed) userMessages.showShortMessage(result.completionMessage)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
                         userMessages.showShortMessage(DomainStrings.imageSaveFailed(error.message.orEmpty()))
                     }
                 }
@@ -78,52 +71,26 @@ actual fun rememberImageSaver(): ImageSaver {
 
 @Composable
 actual fun rememberImageSharer(): ImageSharer {
+    val scope = rememberCoroutineScope()
     val userMessages = rememberUserMessageSink()
-    return remember(userMessages) {
+    val accountStore = rememberZhihuAccountStore()
+    val delivery = LocalNativeFileDelivery.current
+    return remember(scope, userMessages, accountStore, delivery) {
         object : ImageSharer {
             override fun invoke(url: String) {
-                runCatching {
-                    copyNativePlainText(url)
-                    userMessages.showShortMessage(DomainStrings.imageLinkCopied)
-                }.onFailure { error ->
-                    userMessages.showShortMessage(DomainStrings.imageShareFailed(error.message.orEmpty()))
+                scope.launch {
+                    try {
+                        val result = deliverNativeImage(accountStore.client.httpClient(), url, requireNativeFileDelivery(delivery), share = true)
+                        if (result is ArticleExportResult.Completed) userMessages.showShortMessage(result.completionMessage)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        userMessages.showShortMessage(DomainStrings.imageShareFailed(error.message.orEmpty()))
+                    }
                 }
             }
         }
     }
-}
-
-@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-private suspend fun saveNativeImageToDownloads(
-    accountStore: ZhihuAccountStore,
-    imageUrl: String,
-): String {
-    val imageBytes = accountStore.client
-        .httpClient()
-        .get(imageUrl)
-        .body<ByteArray>()
-    val extension = imageUrl
-        .substringBefore('?')
-        .substringAfterLast('/')
-        .substringAfterLast('.', "")
-        .takeIf { it.length in 2..5 } ?: "jpg"
-    val downloadsDirectory = nativeDownloadsDirectoryPath()
-    NSFileManager.defaultManager.createDirectoryAtPath(
-        downloadsDirectory,
-        withIntermediateDirectories = true,
-        attributes = null,
-        error = null,
-    )
-    val filePath = "$downloadsDirectory/image_${Clock.System.now().toEpochMilliseconds()}.$extension"
-    val written = imageBytes.usePinned { pinned ->
-        NSFileManager.defaultManager.createFileAtPath(
-            filePath,
-            contents = NSData.dataWithBytes(pinned.addressOf(0), imageBytes.size.toULong()),
-            attributes = null,
-        )
-    }
-    check(written) { DomainStrings.fileWriteFailed(filePath) }
-    return filePath
 }
 
 @Composable
@@ -175,6 +142,6 @@ actual val isBlocklistNlpSupported: Boolean = false
 
 actual val includesFullVariantLicenses: Boolean = false
 
-actual val isArticleHtmlExportSupported: Boolean = false
+actual val isArticleHtmlExportSupported: Boolean = true
 
-actual val isArticleImageExportSupported: Boolean = false
+actual val isArticleImageExportSupported: Boolean = true

@@ -105,3 +105,6 @@ actual fun rememberReadingPlayerController(): ReadingPlayerController? {
 }
 
 actual val isReadingPlayerSupported: Boolean = true
+
+@Composable
+actual fun ReadingPlayerHost(content: @Composable () -> Unit) = content()

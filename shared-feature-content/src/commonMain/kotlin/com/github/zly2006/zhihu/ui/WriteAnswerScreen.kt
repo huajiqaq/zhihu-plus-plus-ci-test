@@ -199,7 +199,7 @@ fun WriteAnswerScreen(
         if (cached != null) return cached
         if (account.client !== accountClient) throw kotlinx.coroutines.CancellationException("账号已切换")
         val element = accountClient.withAuthenticatedClient { client, cookies ->
-            check(!cookies["d_c0"].isNullOrBlank()) { ContentStrings.existingAnswerLoginRequired }
+            check(if (accountClient.accountStore.usesBrowserSession) accountClient.load().login else !cookies["d_c0"].isNullOrBlank()) { ContentStrings.existingAnswerLoginRequired }
             accountClient
                 .get("https://api.zhihu.com/questions/${destination.questionId}") {
                     url.parameters["include"] = "relationship,relationship.my_answer"
@@ -281,8 +281,9 @@ fun WriteAnswerScreen(
                 val answerId = ensureAnswerId()
                 val client = accountClient.httpClient()
                 val cookies = accountClient.load().cookies
+                val browserSession = accountClient.accountStore.usesBrowserSession
                 val xsrf = cookies["_xsrf"]
-                    ?: error(ContentStrings.answerDraftXsrfMissing)
+                check(browserSession && accountClient.load().login || xsrf != null) { ContentStrings.answerDraftXsrfMissing }
                 client
                     .post("https://www.zhihu.com/api/v4/questions/${destination.questionId}/draft") {
                         contentType(ContentType.Application.Json)
@@ -290,7 +291,7 @@ fun WriteAnswerScreen(
                             HttpHeaders.Referrer,
                             "https://www.zhihu.com/question/${destination.questionId}/answer/${answerId ?: ""}",
                         )
-                        header("x-xsrftoken", xsrf)
+                        xsrf?.let { header("x-xsrftoken", it) }
                         val draftBody = ZhihuJson.json.encodeToJsonElement(
                             PatchDraftRequest.serializer(),
                             PatchDraftRequest(content = html, settings = PatchDraftSettings(tableOfContentsEnabled = snapshot.second)),
@@ -306,7 +307,7 @@ fun WriteAnswerScreen(
                                 ),
                             ),
                         )
-                        signZhihuFetchRequest(cookies)
+                        if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
                     }.raiseForStatus()
                 currentCoroutineContext().ensureActive()
                 if (account.client !== accountClient) throw kotlinx.coroutines.CancellationException("账号已切换")
@@ -314,7 +315,7 @@ fun WriteAnswerScreen(
                     val response = client
                         .post("https://www.zhihu.com/api/v4/content/publish") {
                             contentType(ContentType.Application.Json)
-                            header("x-xsrftoken", xsrf)
+                            xsrf?.let { header("x-xsrftoken", it) }
                             setBody(
                                 PublishAnswerRequest(
                                     data = PublishAnswerData(
@@ -332,7 +333,7 @@ fun WriteAnswerScreen(
                                     ),
                                 ),
                             )
-                            signZhihuFetchRequest(cookies)
+                            if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
                         }.raiseForStatus()
                         .json<DataHolder.ContentPublishResponse>()
                     if (response.message != "success") {

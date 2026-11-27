@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: '仅构建，不执行回归测试'
+        description: '仅构建/打包，不执行回归；desktop 是 linux 的兼容入口'
         type: choice
         required: true
         default: all
-        options: [all, lite, full, desktop, web, ios, macos]
+        options: [all, lite, full, linux, desktop, windows, desktop-macos, web, ios, ios-device, ios-simulator, macos, aigc-server]
 
 permissions:
   contents: read
@@ -18,15 +18,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  aigc-server:
+    name: Check Rust AIGC service without tests or deployment
+    if: inputs.target == 'all' || inputs.target == 'aigc-server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          override: true
+      - name: Check service source and locked dependencies
+        run: cargo check --locked --manifest-path aigc-vote-server/Cargo.toml
+
   build:
-    if: inputs.target != 'ios' && inputs.target != 'macos'
+    if: contains(fromJSON('["all","lite","full","linux","desktop","web"]'), inputs.target)
     name: Build ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON((inputs.target == '' || inputs.target == 'all') && '["lite","full","desktop","web"]' || format('["{0}"]', inputs.target)) }}
+        target: ${{ fromJSON(inputs.target == 'all' && '["lite","full","linux","web"]' || format('["{0}"]', inputs.target)) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -36,6 +49,12 @@ jobs:
       - uses: ./.github/actions/setup-build-inputs
         with:
           upstream-tools: ${{ matrix.target != 'web' }}
+      - name: Install Linux reading and AppImage build dependencies
+        if: matrix.target == 'linux' || matrix.target == 'desktop'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libspeechd-dev libglib2.0-dev libjson-glib-dev \
+            speech-dispatcher speech-dispatcher-espeak-ng patchelf pax-utils
       - name: Install Android NDK
         if: matrix.target == 'full'
         run: |
@@ -58,10 +77,31 @@ jobs:
           case "$TARGET" in
             lite) bash ./gradlew :app:assembleLiteDebug -PzhihuAndroidVariant=lite -PzhihuUpstreamPatches=true --max-workers=2 ;;
             full) bash ./gradlew :app:assembleFullDebug -PzhihuAndroidVariant=full -PzhihuUpstreamPatches=true --max-workers=2 ;;
-            desktop) bash ./gradlew :desktopApp:compileKotlin -PzhihuUpstreamPatches=true --max-workers=2 ;;
+            linux|desktop) bash ./gradlew :desktopApp:createDistributable -PzhihuUpstreamPatches=true --max-workers=2 ;;
             web) bash ./gradlew :webApp:wasmJsBrowserDistribution -PzhihuUpstreamPatches=false -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=2 ;;
             *) exit 1 ;;
           esac
+      - name: Package Linux x64 AppImage with private reading libraries
+        if: matrix.target == 'linux' || matrix.target == 'desktop'
+        run: |
+          python -I .github/scripts/package-linux-appimage.py \
+            --app-image 'desktopApp/build/compose/binaries/main/app/Zhihu++' \
+            --icon desktopApp/src/main/composeResources/drawable/desktop_icon.png \
+            --output 'desktopApp/build/upload/zhihu++-linux-x64.AppImage'
+      - name: Check Web production resources
+        if: matrix.target == 'web'
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          root = Path('webApp/build/dist/wasmJs/productionExecutable')
+          for name in ('index.html', 'web-version.json', 'aboutlibraries.json', 'zhihu-notifications-sw.js',
+                       'voice-codec/ffmpeg-core.js', 'voice-codec/ffmpeg-core.wasm', 'voice-codec/licenses/sources.json',
+                       'export/katex/katex.min.css'):
+              if not (root / name).is_file():
+                  raise SystemExit(f'Missing Web production resource: {name}')
+          if not any(root.glob('export/katex/fonts/*')):
+              raise SystemExit('Missing local KaTeX fonts')
+          PY
       - name: Upload Android APK
         if: matrix.target == 'lite' || matrix.target == 'full'
         uses: actions/upload-artifact@v7
@@ -69,6 +109,15 @@ jobs:
           name: build-${{ matrix.target }}
           path: app/build/outputs/apk/${{ matrix.target }}/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
+      - name: Upload Linux AppImage
+        if: matrix.target == 'linux' || matrix.target == 'desktop'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-x64
+          path: desktopApp/build/upload/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7
       - name: Upload Web distribution
         if: matrix.target == 'web'
@@ -79,9 +128,73 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop-native:
+    name: Build JVM desktop on ${{ matrix.target }}
+    if: inputs.target == 'all' || inputs.target == 'windows' || inputs.target == 'desktop-macos'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.target == 'windows' && '[{"target":"windows","runner":"windows-2025"}]' || inputs.target == 'desktop-macos' && '[{"target":"desktop-macos","runner":"macos-26"}]' || '[{"target":"windows","runner":"windows-2025"},{"target":"desktop-macos","runner":"macos-26"}]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: ./.github/actions/setup-build-inputs
+        with:
+          native-cache-scope: desktop-native-build-only
+      - name: Compile desktop and platform helpers
+        shell: bash
+        run: bash ./gradlew :desktopApp:jar -PzhihuUpstreamPatches=true --max-workers=2
+      - name: Build Windows release app-image
+        if: matrix.target == 'windows'
+        shell: bash
+        run: bash ./gradlew :desktopApp:createReleaseDistributable -PzhihuUpstreamPatches=true --max-workers=2
+      - name: Package Windows x64 MSI and unsigned MSIX
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $image = (Resolve-Path -LiteralPath 'desktopApp/build/compose/binaries/main-release/app/Zhihu++').Path
+          $msi = Join-Path $env:RUNNER_TEMP 'zhihu-msi-build'
+          $msix = Join-Path $env:RUNNER_TEMP 'zhihu-msix-build'
+          & ./.github/scripts/package-windows-msi.ps1 -AppImage $image -OutputDirectory $msi
+          $code = [regex]::Match([IO.File]::ReadAllText('gradle.properties'), '(?m)^app\.versionCode=(\d+)\r?$')
+          if (!$code.Success -or [int]$code.Groups[1].Value -gt 65535) { throw 'Invalid MSIX build version.' }
+          # Build-only identity: no certificate is created, imported, accessed or trusted.
+          & ./desktopApp/windows/package-msix.ps1 -AppImage $image -OutputDirectory $msix `
+            -IdentityName 'ZhihuPlusPlus.BuildCheck' -Publisher 'CN=ZhihuPlusPlus Build Check' `
+            -Version "1.0.$($code.Groups[1].Value).0"
+          New-Item -ItemType Directory -Path desktopApp/build/upload -Force | Out-Null
+          Copy-Item -Path (Join-Path $msi '*.msi') -Destination desktopApp/build/upload/
+          Copy-Item -LiteralPath (Join-Path $msix 'Zhihu++.unsigned.msix') -Destination desktopApp/build/upload/
+      - name: Build macOS JVM app-image and archive with ad-hoc signature
+        if: matrix.target == 'desktop-macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew :desktopApp:createDistributable -PzhihuUpstreamPatches=true --max-workers=2
+          app='desktopApp/build/compose/binaries/main/app/Zhihu++.app'
+          test -x "$app/Contents/app/resources/reading/zhihu-reading-host"
+          test -f "$app/Contents/app/resources/native-notifications/libZhihuPortableNotifications.dylib"
+          /usr/bin/codesign --force --sign - --timestamp=none "$app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          mkdir -p desktopApp/build/upload
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" 'desktopApp/build/upload/zhihu++-desktop-macos-arm64.app.zip'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.target }}
+          path: desktopApp/build/upload/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   macos:
-    name: Build macOS app
-    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'macos'
+    name: Build native macOS arm64 app
+    if: inputs.target == 'all' || inputs.target == 'macos'
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -91,14 +204,88 @@ jobs:
           distribution: zulu
           java-version: '21'
       - uses: ./.github/actions/setup-build-inputs
+        id: inputs
         with:
           native-cache-scope: macos-build-only
-      - name: Link native macOS app
-        run: bash ./gradlew :macosApp:linkDebugExecutableMacosArm64 -PzhihuUpstreamPatches=true --max-workers=1
+      - name: Build native macOS app bundle
+        run: |
+          bash ./gradlew :macosApp:packageDebugMacosApp -PzhihuUpstreamPatches=true --max-workers=1 \
+            -Dorg.gradle.jvmargs='-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+      - name: Archive native macOS app preserving bundle metadata
+        run: |
+          set -euo pipefail
+          app='macosApp/build/bin/macosArm64/debugApp/Zhihu++.app'
+          test -d "$app"
+          mkdir -p macosApp/build/upload
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" 'macosApp/build/upload/zhihu++-macos-arm64-debug.app.zip'
+      - name: Save Kotlin Native cache
+        if: success() && steps.inputs.outputs.native-cache-writable == 'true' && steps.inputs.outputs.native-cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.inputs.outputs.native-cache-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-macos-arm64
+          path: macosApp/build/upload/*.app.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  ios-device:
+    name: Build unsigned iOS arm64 Release IPA
+    if: inputs.target == 'all' || inputs.target == 'ios' || inputs.target == 'ios-device'
+    # Match the existing Release linker budget: Intel host, arm64 target, 8 GiB heap, one worker.
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: ./.github/actions/setup-build-inputs
+        id: inputs
+        with:
+          native-cache-scope: release
+      - name: Build and package unsigned device app without XCTest
+        id: package
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          # The release stage only builds and checks the archive/resources; it never starts a device or test target.
+          python3 -I .github/scripts/verify-ios-acceptance.py --stage release \
+            --root "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/ios-device-build"
+      - name: Save Kotlin Native cache
+        if: success() && steps.inputs.outputs.native-cache-writable == 'true' && steps.inputs.outputs.native-cache-hit != 'true' && steps.package.outputs.native-build-succeeded == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.inputs.outputs.native-cache-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-ios-device-arm64-unsigned
+          path: |
+            ${{ runner.temp }}/ios-device-build/*.ipa
+            ${{ runner.temp }}/ios-device-build/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Upload device build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-ios-device-diagnostics
+          path: |
+            ${{ runner.temp }}/ios-device-build/*.log
+            ${{ runner.temp }}/ios-device-build/*.json
+            ${{ runner.temp }}/ios-device-build/gradle-profile/
+          if-no-files-found: warn
+          retention-days: 7
 
   ios:
-    name: Build iOS simulator app
-    if: inputs.target == '' || inputs.target == 'all' || inputs.target == 'ios'
+    name: Build unsigned iOS arm64 simulator app
+    if: inputs.target == 'all' || inputs.target == 'ios' || inputs.target == 'ios-simulator'
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -112,17 +299,23 @@ jobs:
         uses: ./.github/actions/setup-build-inputs
         with:
           native-cache-scope: ios-build-only
-      - name: Build unsigned simulator app
-        env:
-          ZHIHU_GRADLE_JVMARGS: '-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
-          ZHIHU_GRADLE_MAX_WORKERS: '1'
+      - name: Build unsigned simulator app without launching Simulator
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          export ZHIHU_PYTHON_BIN_DIR="$(dirname "$(command -v python3)")"
           xcodebuild -project iosApp/ZhihuPlusPlus.xcodeproj -scheme ZhihuPlusPlus \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/ios-build-only" CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/ios-build-only" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
+            "ZHIHU_PYTHON_BIN_DIR=$(dirname "$(command -v python3)")" \
+            'ZHIHU_GRADLE_JVMARGS=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
+            ZHIHU_GRADLE_MAX_WORKERS=1 ZHIHU_GRADLE_PROFILE=true \
+            "ZHIHU_TIQIAN_TOOLCHAIN=$ZHIHU_TIQIAN_TOOLCHAIN" "JAVA_HOME=$JAVA_HOME" "ANDROID_HOME=$ANDROID_HOME" build
+      - name: Archive simulator app preserving executable permissions
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ios-build-only/Build/Products/Debug-iphonesimulator/ZhihuPlusPlus.app"
+          test -d "$app"
+          /usr/bin/ditto -c -k --norsrc --keepParent "$app" "$RUNNER_TEMP/ZhihuPlusPlus-ios-simulator-arm64.app.zip"
       - name: Save Kotlin Native cache
         if: success() && steps.inputs.outputs.native-cache-writable == 'true' && steps.inputs.outputs.native-cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -131,7 +324,8 @@ jobs:
           key: ${{ steps.inputs.outputs.native-cache-key }}
       - uses: actions/upload-artifact@v7
         with:
-          name: build-ios-simulator
-          path: ${{ runner.temp }}/ios-build-only/Build/Products/Debug-iphonesimulator/*.app/
+          name: build-ios-simulator-arm64
+          path: ${{ runner.temp }}/ZhihuPlusPlus-ios-simulator-arm64.app.zip
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7

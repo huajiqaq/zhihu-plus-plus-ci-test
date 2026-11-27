@@ -85,6 +85,21 @@ class WebDavBackupScopeTest {
     }
 
     @Test
+    fun browserConnectionCredentialsRemainInPageState() = withWebDav { server, database ->
+        val settings = MapSettingsStore().apply { putInt("contentFontSize", 100) }
+        val model = WebDavSyncViewModel(settings, database, MemoryNotificationSettings(), server.client, persistConnectionConfig = false)
+        model.url.setTextAndPlaceCursorAtEnd("dav://fixture:fixture-password@dav.example/backup/")
+        model.upload()
+        model.awaitIdle()
+        model.saveConfig()
+        assertFalse(model.isStatusError, model.status)
+        assertEquals("https://dav.example/backup/", model.url.text.toString())
+        assertEquals(setOf(FIXTURE_BASIC_AUTH), server.authorizations.toSet())
+        assertFalse(settings.snapshot().keys.any { it.startsWith("webdav") })
+        assertFalse("fixture-password" in server.uploaded.getValue("settings.json"))
+    }
+
+    @Test
     fun restoreRejectsUnknownVersionsAndMissingTypedEntries() = withWebDav { server, database ->
         val settings = MapSettingsStore().apply { putInt("contentFontSize", 100) }
         val model = WebDavSyncViewModel(settings, database, MemoryNotificationSettings(), server.client)

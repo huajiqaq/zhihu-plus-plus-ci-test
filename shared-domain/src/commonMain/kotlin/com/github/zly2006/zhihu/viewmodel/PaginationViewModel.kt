@@ -55,6 +55,7 @@ import com.github.zly2006.zhihu.platform.platformName
 import com.github.zly2006.zhihu.platform.platformSettingsStore
 import com.github.zly2006.zhihu.util.AppLog
 import com.github.zly2006.zhihu.util.buildArticleExportFileName
+import com.github.zly2006.zhihu.util.buildArticleExportHtml
 import com.github.zly2006.zhihu.util.buildOfflineArticleExportHtml
 import com.github.zly2006.zhihu.util.DisplayFailure
 import com.github.zly2006.zhihu.util.HttpStatusException
@@ -77,7 +78,10 @@ import io.ktor.http.URLProtocol
 import io.ktor.http.contentType
 import kotlin.reflect.KType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -515,9 +519,9 @@ suspend fun ZhihuApiEnvironment.addReadHistory(
     contentToken: String,
     contentTypeName: String,
 ) {
-    /** 浏览器只记录本地历史，不在打开正文时写入知乎账号。 */
-    if (accountClient?.accountStore?.usesBrowserSession == true) return
-    if (!platformSettingsStore().getBoolean(HISTORY_RECORDING_ENABLED_KEY, true) || authenticatedCookies()["d_c0"] == null) return
+    // Web 由桥的独立历史写授权控制；未授权会拒绝，而不是因页面无 Cookie 永久跳过。
+    val browserSession = accountClient?.accountStore?.usesBrowserSession == true
+    if (!platformSettingsStore().getBoolean(HISTORY_RECORDING_ENABLED_KEY, true) || (!browserSession && authenticatedCookies()["d_c0"] == null)) return
     runCatching {
         postSigned("https://www.zhihu.com/api/v4/read_history/add") {
             contentType(ContentType.Application.Json)
@@ -558,15 +562,18 @@ interface ContentOpenEnvironment {
 }
 
 interface AigcVoteEnvironment {
-    fun isAigcVoteEnabled(): Boolean = false
+    val accountClient: ZhihuAccountClient?
+        get() = null
 
-    fun aigcVoteHttpClient(): HttpClient = error("AIGC 内容标记客户端不可用")
+    fun isAigcVoteEnabled(): Boolean = accountClient?.aigcVoteEnvironment?.isAigcVoteEnabled() == true
 
-    fun aigcVoteBaseUrl(): String = ""
+    fun aigcVoteHttpClient(): HttpClient = accountClient?.aigcVoteEnvironment?.aigcVoteHttpClient() ?: error("AIGC 内容标记客户端不可用")
 
-    fun aigcVoteClientId(): String = ""
+    fun aigcVoteBaseUrl(): String = accountClient?.aigcVoteEnvironment?.aigcVoteBaseUrl().orEmpty()
 
-    fun aigcVoteVoter(): AigcVoteVoter? = null
+    fun aigcVoteClientId(): String = accountClient?.aigcVoteEnvironment?.aigcVoteClientId().orEmpty()
+
+    fun aigcVoteVoter(): AigcVoteVoter? = accountClient?.aigcVoteEnvironment?.aigcVoteVoter()
 }
 
 interface ContentBlocklistEnvironment {
@@ -606,12 +613,39 @@ interface ClipboardEnvironment {
     ) = Unit
 }
 
+/** 用户关闭系统交付面板不是协程取消；完成文案由真正交付产物的平台提供。 */
+sealed interface ArticleExportResult {
+    data class Completed(val completionMessage: String) : ArticleExportResult {
+        init {
+            require(completionMessage.isNotBlank())
+        }
+    }
+
+    data object Cancelled : ArticleExportResult
+}
+
+enum class ArticleExportPermission {
+    Granted,
+    RequestStarted,
+    Denied,
+}
+
 interface ArticleExportEnvironment {
     fun hasImageExportPermission(): Boolean = false
 
     fun requiresHtmlExportPermission(): Boolean = false
 
     fun requestImageExportPermission() = Unit
+
+    /** Android 请求后由既有宿主接收结果；原生平台可以挂起等待系统授权。 */
+    suspend fun ensureImageExportPermission(): ArticleExportPermission = withContext(Dispatchers.Main) {
+        if (hasImageExportPermission()) {
+            ArticleExportPermission.Granted
+        } else {
+            requestImageExportPermission()
+            ArticleExportPermission.RequestStarted
+        }
+    }
 
     fun loadExportAssetText(fileName: String): String = error(DomainStrings.exportAssetsUnsupported(platformName))
 
@@ -633,7 +667,7 @@ interface ArticleExportContentEnvironment :
     ArticleExportEnvironment,
     ZhihuApiEnvironment {
     /** 平台负责资源读取与交付；浏览器只能确认下载已请求，不能确认文件已保存。 */
-    suspend fun exportHtml(content: DataHolder.Content, includeAppAttribution: Boolean): String {
+    suspend fun exportHtml(content: DataHolder.Content, includeAppAttribution: Boolean): ArticleExportResult {
         val html = buildOfflineArticleExportHtml(
             loadAssetText = ::loadExportAssetText,
             content = content,
@@ -641,15 +675,70 @@ interface ArticleExportContentEnvironment :
             httpClient = httpClient(),
             useOriginalOnImageFetchFailure = isJvm,
         )
+        ensureExportAccountActive()
         val location = saveHtmlToDownloads(buildArticleExportFileName(content, "html"), html)
-        return DomainStrings.htmlSavedTo(location)
+        return ArticleExportResult.Completed(DomainStrings.htmlSavedTo(location))
+    }
+
+    /** 平台可按自己的编码、内存及系统交付约束输出文件，默认保留 Android 的位图流程。 */
+    suspend fun exportImage(
+        content: DataHolder.Content,
+        includeAppAttribution: Boolean,
+        extraSectionsHtml: String,
+        includeComments: Boolean,
+    ): ArticleExportResult {
+        val renderer = articleImageExportRenderer()
+        var prepared: PreparedArticleExportContent? = null
+        var bitmap: Any? = null
+        var primaryError: Throwable? = null
+        var cleanupWarning = false
+        try {
+            prepared = renderer.prepareExportWebView(
+                htmlContent = buildArticleExportHtml(
+                    loadAssetText = ::loadExportAssetText,
+                    content = content,
+                    includeAppAttribution = includeAppAttribution,
+                    extraSectionsHtml = extraSectionsHtml,
+                ),
+                timeoutMs = if (includeComments) 18_000L else 15_000L,
+            )
+            val captured = renderer.captureExportBitmap(prepared)
+            bitmap = captured
+            withContext(Dispatchers.Default) {
+                ensureExportAccountActive()
+                saveImageToMediaStore(buildArticleExportFileName(content, "jpg"), captured)
+            }
+        } catch (error: Throwable) {
+            primaryError = error
+            throw error
+        } finally {
+            withContext(NonCancellable) {
+                val recycleError = runCatching { bitmap?.let(renderer::recycleExportBitmap) }.exceptionOrNull()
+                val destroyError = runCatching { prepared?.let { renderer.destroyExportWebView(it) } }.exceptionOrNull()
+                val primary = primaryError ?: recycleError ?: destroyError
+                for (error in arrayOf(recycleError, destroyError)) {
+                    if (primary != null && error != null && error !== primary && primary.suppressedExceptions.none { it === error }) {
+                        primary.addSuppressed(error)
+                    }
+                }
+                if (primaryError == null && primary != null) {
+                    AppLog.e("ArticleExport", "Image delivered but renderer cleanup failed", primary)
+                    cleanupWarning = true
+                }
+            }
+        }
+        val saved = if (includeComments) DomainStrings.imageCommentsSaved else DomainStrings.imageSaved
+        return ArticleExportResult.Completed(if (cleanupWarning) "$saved\n${DomainStrings.exportCleanupFailed}" else saved)
     }
 }
 
 interface ContentLoadEnvironment :
     ZhihuApiEnvironment,
     ContentOpenEnvironment,
-    AigcVoteEnvironment
+    AigcVoteEnvironment {
+    override val accountClient: ZhihuAccountClient?
+        get() = null
+}
 
 interface ProfileLoadEnvironment :
     ContentLoadEnvironment,

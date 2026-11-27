@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
+import com.github.zly2006.zhihu.account.BrowserBusinessRequestRejected
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.data.ZhihuJson
 import com.github.zly2006.zhihu.editor.ZhihuImageUploadSource
@@ -60,12 +61,15 @@ import com.github.zly2006.zhihu.navigation.WriteArticle
 import com.github.zly2006.zhihu.platform.rememberPlainTextClipboard
 import com.github.zly2006.zhihu.platform.rememberSettingsStore
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
+import com.github.zly2006.zhihu.ui.components.AppButton
+import com.github.zly2006.zhihu.ui.components.AppDialog
 import com.github.zly2006.zhihu.ui.components.AppDimens
 import com.github.zly2006.zhihu.ui.components.AppScaffold
 import com.github.zly2006.zhihu.ui.components.RichEditorState
 import com.github.zly2006.zhihu.ui.components.WriteContentPreviewSheet
 import com.github.zly2006.zhihu.ui.components.isRichEditorSupported
 import com.github.zly2006.zhihu.ui.components.replaceSelection
+import com.github.zly2006.zhihu.util.HttpStatusException
 import com.github.zly2006.zhihu.util.json
 import com.github.zly2006.zhihu.util.raiseForStatus
 import com.github.zly2006.zhihu.util.signZhihuFetchRequest
@@ -102,6 +106,7 @@ private data class LocalArticleDraft(
     val articleId: Long? = null,
     val html: String = "",
     val richMode: Boolean = true,
+    val browserCreateUncertain: Boolean = false,
 )
 
 @Serializable
@@ -140,6 +145,8 @@ fun WriteArticleScreen(destination: WriteArticle) {
         )
     }
     var articleId by remember(draftKey) { mutableStateOf(initialDraft.articleId) }
+    var browserCreateUncertain by remember(draftKey) { mutableStateOf(initialDraft.browserCreateUncertain) }
+    var confirmNewDraft by remember(draftKey) { mutableStateOf(false) }
     var richMode by remember(draftKey) {
         mutableStateOf(isRichEditorSupported && initialDraft.richMode && (initialDraft.html.isNotBlank() || initialDraft.markdown.isBlank()))
     }
@@ -165,7 +172,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
 
     fun persistDraft() {
         if (draftPublished) return
-        val draft = LocalArticleDraft(title.text.toString(), content.text.toString(), articleId, richEditor.html, richMode)
+        val draft = LocalArticleDraft(title.text.toString(), content.text.toString(), articleId, richEditor.html, richMode, browserCreateUncertain)
         if (draft == initialDraft && settings.getStringOrNull(draftKey) == null) return
         settings.putString(draftKey, ZhihuJson.json.encodeToString(draft))
     }
@@ -178,6 +185,12 @@ fun WriteArticleScreen(destination: WriteArticle) {
     suspend fun submit(publish: Boolean, silent: Boolean = false) {
         saveMutex.withLock {
             if (isSubmitting || isUploadingImage || !editorAvailable) return@withLock
+            if (accountClient.accountStore.usesBrowserSession && browserCreateUncertain && articleId == null) {
+                persistDraft()
+                saveStatus = { "上次创建结果未确认，已暂停云端自动创建；本地草稿保留，请先核对知乎草稿。" }
+                if (!silent) errorMessage = saveStatus()
+                return@withLock
+            }
             val currentContent = if (richMode) richEditor.html else content.text.toString()
             val snapshot = title.text.toString() to currentContent
             if (publish && snapshot.first.isBlank()) {
@@ -187,7 +200,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
             if (silent && snapshot == lastSaved) return@withLock
             if (account.client !== accountClient) return@withLock
             persistDraft()
-            if (accountClient.load().cookies["z_c0"].isNullOrBlank()) {
+            if (if (accountClient.accountStore.usesBrowserSession) !accountClient.load().login else accountClient.load().cookies["z_c0"].isNullOrBlank()) {
                 if (!silent) errorMessage = ContentStrings.articleSaveLoginRequired
                 return@withLock
             }
@@ -214,6 +227,11 @@ fun WriteArticleScreen(destination: WriteArticle) {
                     val body = writeArticleScreenDraftRequestBody(snapshot.first, html, currentId)
 
                     /** /articles/write 对 Web UA 返回 403，草稿请求需保留已验证的 Android 编辑器环境。 */
+                    if (accountClient.accountStore.usesBrowserSession && currentId == null) {
+                        // 请求发出前持久化，关闭页面、取消和断网都不会让下一次自动保存重复新建。
+                        browserCreateUncertain = true
+                        persistDraft()
+                    }
                     val saved = if (currentId != null && snapshot == lastSaved && publish) {
                         ArticleEditorDraft(currentId, snapshot.first, html)
                     } else {
@@ -224,13 +242,14 @@ fun WriteArticleScreen(destination: WriteArticle) {
                                 cookies["_xsrf"]?.let { header("x-xsrftoken", it) }
                                 contentType(ContentType.Application.FormUrlEncoded)
                                 setBody(body)
-                                signZhihuFetchRequest(cookies)
+                                if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
                             }.raiseForStatus()
                             .json<ArticleEditorDraft>()
                     }
                     currentCoroutineContext().ensureActive()
                     if (account.client !== accountClient) return@withAuthenticatedClient
                     articleId = saved.id
+                    browserCreateUncertain = false
                     lastSaved = snapshot.first to if (richMode) html else snapshot.second
                     persistDraft()
                     saveStatus = { ContentStrings.draftSaved }
@@ -246,7 +265,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
                                 setBody(
                                     writeArticleScreenPublishRequestBody(snapshot.first, html),
                                 )
-                                signZhihuFetchRequest(cookies)
+                                if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
                             }.raiseForStatus()
                             .json<ArticleEditorDraft>()
                         currentCoroutineContext().ensureActive()
@@ -262,7 +281,17 @@ fun WriteArticleScreen(destination: WriteArticle) {
                 throw error
             } catch (error: Exception) {
                 if (account.client !== accountClient) return@withLock
-                saveStatus = { ContentStrings.cloudSaveFailedLocalKept }
+                if (accountClient.accountStore.usesBrowserSession && articleId == null) {
+                    if (error is BrowserBusinessRequestRejected || error is HttpStatusException && error.status.value in 400..499) {
+                        browserCreateUncertain = false
+                    }
+                    persistDraft()
+                }
+                saveStatus = if (browserCreateUncertain) {
+                    { "上次创建结果未确认，已暂停云端自动创建；请先核对知乎草稿，本地内容已保留。" }
+                } else {
+                    { ContentStrings.cloudSaveFailedLocalKept }
+                }
                 if (!silent || publish) errorMessage = buildWriteOperationErrorMessage(if (publish) ContentStrings.articlePublishFailed else ContentStrings.articleDraftSaveFailed, error)
             } finally {
                 isSaving = false
@@ -280,7 +309,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
     }
 
     LaunchedEffect(draftKey, accountClient) {
-        snapshotFlow { LocalArticleDraft(title.text.toString(), content.text.toString(), articleId, richEditor.html, richMode) }
+        snapshotFlow { LocalArticleDraft(title.text.toString(), content.text.toString(), articleId, richEditor.html, richMode, browserCreateUncertain) }
             .collect { if (account.client === accountClient) persistDraft() }
     }
 
@@ -314,6 +343,21 @@ fun WriteArticleScreen(destination: WriteArticle) {
         null
     }
 
+    if (confirmNewDraft) {
+        AppDialog(
+            title = "处理未确认的创建",
+            summary = "上次请求可能已经创建了知乎草稿。请先到知乎核对；仅在确认未创建，或明确接受另建一个草稿时继续。此处不会自动重发。",
+            confirmText = "我已核对，允许后续另建",
+            dismissText = "保留暂停",
+            onDismissRequest = { confirmNewDraft = false },
+            onConfirm = {
+                browserCreateUncertain = false
+                confirmNewDraft = false
+                persistDraft()
+                saveStatus = { ContentStrings.draftSavedLocally }
+            },
+        )
+    }
     AppScaffold(
         sampleContent = !richMode,
         topBar = {
@@ -340,6 +384,9 @@ fun WriteArticleScreen(destination: WriteArticle) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = AppDimens.PageHorizontalPadding, vertical = AppDimens.Space12),
         ) {
+            if (browserCreateUncertain && articleId == null) {
+                AppButton("已核对远端草稿，处理未确认的创建", onClick = { confirmNewDraft = true })
+            }
             WriteArticleScreenEditor(
                 title = title,
                 richMode = richMode,

@@ -21,6 +21,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.github.zly2006.zhihu.account.ZhihuAccountStore
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
+import com.github.zly2006.zhihu.data.DataHolder
+import com.github.zly2006.zhihu.platform.LocalNativeFileDelivery
+import com.github.zly2006.zhihu.platform.NativeFileDelivery
+import com.github.zly2006.zhihu.platform.exportNativeArticleHtml
+import com.github.zly2006.zhihu.platform.exportNativeArticleImage
+import com.github.zly2006.zhihu.platform.readNativeExportAsset
+import com.github.zly2006.zhihu.platform.requireNativeFileDelivery
 import com.github.zly2006.zhihu.notification.NotificationSettingsStore
 import com.github.zly2006.zhihu.notification.nativeNotificationSettingsStore
 import com.github.zly2006.zhihu.platform.copyNativePlainText
@@ -28,13 +35,35 @@ import com.github.zly2006.zhihu.platform.copyNativePlainText
 @Composable
 actual fun rememberPaginationEnvironment(allowGuestAccess: Boolean): PaginationEnvironment {
     val store = rememberZhihuAccountStore()
-    return remember(allowGuestAccess, store) { NativePaginationEnvironment(accountStore = store, allowGuestAccess = allowGuestAccess) }
+    val delivery = LocalNativeFileDelivery.current
+    return remember(allowGuestAccess, store, delivery) {
+        NativePaginationEnvironment(accountStore = store, allowGuestAccess = allowGuestAccess, fileDelivery = delivery)
+    }
 }
 
 class NativePaginationEnvironment(
     notificationSettingsStore: NotificationSettingsStore = nativeNotificationSettingsStore(),
     accountStore: ZhihuAccountStore,
     allowGuestAccess: Boolean = false,
+    private val fileDelivery: NativeFileDelivery? = null,
 ) : StoredPaginationEnvironment(notificationSettingsStore, accountStore, allowGuestAccess) {
     override fun setPlainTextClipboard(label: String, text: String) = copyNativePlainText(text)
+
+    override fun loadExportAssetText(fileName: String): String = readNativeExportAsset(fileName)
+
+    override suspend fun ensureImageExportPermission(): ArticleExportPermission =
+        requireNativeFileDelivery(fileDelivery).ensureImagePermission()
+
+    override suspend fun exportHtml(content: DataHolder.Content, includeAppAttribution: Boolean): ArticleExportResult =
+        exportNativeArticleHtml(content, includeAppAttribution, httpClient(), requireNativeFileDelivery(fileDelivery))
+
+    override suspend fun exportImage(
+        content: DataHolder.Content,
+        includeAppAttribution: Boolean,
+        extraSectionsHtml: String,
+        includeComments: Boolean,
+    ): ArticleExportResult = exportNativeArticleImage(
+        content, includeAppAttribution, extraSectionsHtml, includeComments,
+        httpClient(), requireNativeFileDelivery(fileDelivery),
+    )
 }

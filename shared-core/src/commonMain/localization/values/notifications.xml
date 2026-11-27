@@ -63,6 +63,9 @@
     <string name="system_unsupported_summary">System notifications are not supported on this platform yet. View messages in the app instead.</string>
     <string name="background_schedule">Background checks run at least 15 minutes apart. Battery-saving modes may delay alerts.</string>
     <string name="running_schedule">New messages are checked only while the app is running.</string>
+    <string name="web_availability">Checks run about every 15 minutes while the page can run. Browsers may throttle or suspend background tabs; closing the page stops new checks. This is not push notification delivery. Subscriptions and receipts stay in site storage and are excluded from app settings backups; browser or system backups remain outside the app’s control.</string>
+    <string name="web_unavailable">Browser notifications require a secure context, Notifications and Service Worker APIs, writable site storage and Web Locks. On iOS or iPadOS, install this app on the Home Screen.</string>
+    <string name="web_settings_hint">Allow notifications in this site’s browser permissions. Home Screen apps also use system notification settings. The web app cannot open those settings directly.</string>
     <string name="subscription_schedule_summary">%1$s Old messages do not trigger alerts when first enabled. Subscriptions are turned off when you sign out or switch accounts.</string>
     <string name="system_permission_title">System permission and notification channels</string>
     <string name="system_sign_in_hint">Sign in, then enable each notification type you want</string>
@@ -164,7 +167,7 @@
     <string name="jvm_connecting">Connecting to the desktop notification service</string>
     <string name="jvm_window_missing">This host has no notification target window that can be brought to the foreground</string>
     <string name="jvm_linux_unavailable">Could not connect to a local Unix D-Bus notification service with click support. Check your desktop session and restart. Notifications cannot launch the app after exit.</string>
-    <string name="jvm_windows_unavailable">This installation or window does not support system notifications. Use a signed Windows MSIX installation with notifications enabled. The app remains usable without them.</string>
+    <string name="jvm_windows_unavailable">System notifications are not connected for this installation or window. Use an MSI installation with its notification components registered, or a signed MSIX installation, and check Windows notification settings. An unregistered JVM launch does not provide this capability.</string>
     <string name="jvm_unsupported">This JVM host does not support system notifications yet</string>
     <string name="storage_directory_absolute">The private notification directory must use an absolute path</string>
     <string name="storage_directory_symlink">The private notification directory must not pass through a symbolic link</string>

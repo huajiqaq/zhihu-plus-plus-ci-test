@@ -38,8 +38,17 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
+/** Web 的上传事务在请求桥闭包内执行；其他宿主沿用现有 OSS 实现。 */
+expect suspend fun uploadZhihuImage(
+    environment: ZhihuApiEnvironment,
+    bytes: ByteArray,
+    mimeType: String?,
+    fileName: String?,
+    source: ZhihuImageUploadSource,
+): UploadedZhihuImage
+
 /** 来源：zhihu_obsidian/src/image_service.ts；GIF 使用 OSS 分片上传。 */
-suspend fun uploadZhihuImage(
+internal suspend fun uploadZhihuImageDirect(
     environment: ZhihuApiEnvironment,
     bytes: ByteArray,
     mimeType: String?,
@@ -348,7 +357,7 @@ private data class ImageStatus(
 private const val OSS_USER_AGENT =
     "aliyun-sdk-js/6.8.0 Chrome 99.0.4844.84 on Windows 10 64-bit"
 
-private fun decodeImageSize(bytes: ByteArray): Pair<Int, Int> =
+internal fun decodeImageSize(bytes: ByteArray): Pair<Int, Int> =
     decodePngSize(bytes)
         ?: decodeJpegSize(bytes)
         ?: decodeGifSize(bytes)
@@ -485,7 +494,7 @@ private fun ByteArray.hasAscii(offset: Int, value: String): Boolean {
 private fun ByteArray.ascii(offset: Int, length: Int): String =
     CharArray(length) { index -> this[offset + index].toInt().toChar() }.concatToString()
 
-private fun guessMimeTypeFromFileName(fileName: String?): String? = when {
+internal fun guessMimeTypeFromFileName(fileName: String?): String? = when {
     fileName == null -> null
     fileName.endsWith(".png", ignoreCase = true) -> "image/png"
     fileName.endsWith(".jpg", ignoreCase = true) || fileName.endsWith(".jpeg", ignoreCase = true) -> "image/jpeg"

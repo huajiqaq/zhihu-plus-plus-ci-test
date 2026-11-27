@@ -209,7 +209,7 @@ class CollectionContentViewModel(
                 }
 
                 val exportTitle = title
-                val result = environment.exportCollectionItemsToHtmlZip(
+                val result = withExportAccount(environment) { environment.exportCollectionItemsToHtmlZip(
                     collectionTitle = exportTitle,
                     items = items,
                     includeImages = includeImages,
@@ -224,7 +224,11 @@ class CollectionContentViewModel(
                             currentTitle = progress.currentTitle,
                         )
                     },
-                )
+                ) }
+                if (result.delivery == ArticleExportResult.Cancelled) {
+                    exportDialogState = null
+                    return@launch
+                }
 
                 exportDialogState = CollectionHtmlExportDialogState(
                     phase = CollectionExportPhase.Complete,
@@ -236,6 +240,7 @@ class CollectionContentViewModel(
                     currentTitle = "",
                     isCompleted = true,
                     zipFilePath = result.zipFilePath,
+                    delivery = result.delivery,
                 )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -272,9 +277,8 @@ class CollectionContentViewModel(
 
             val pagingAdvanced = hasPagingProgress(beforePaging, lastPaging)
             val itemCountAdvanced = allData.size > beforeCount
-            if (!pagingAdvanced && !itemCountAdvanced) {
-                break
-            }
+            check(isEnd || pagingAdvanced || itemCountAdvanced) { errorText ?: DomainStrings.exportFailed }
+            if (isEnd) break
         }
 
         return allData.toList()

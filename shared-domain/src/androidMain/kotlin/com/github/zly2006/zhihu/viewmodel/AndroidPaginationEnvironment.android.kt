@@ -29,7 +29,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
@@ -39,18 +38,12 @@ import com.github.zly2006.zhihu.account.ZhihuAccountStore
 import com.github.zly2006.zhihu.account.ZhihuRequestProfile
 import com.github.zly2006.zhihu.account.androidZhihuAccountStore
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
-import com.github.zly2006.zhihu.data.AIGC_MARKING_ENABLED_PREFERENCE_KEY
-import com.github.zly2006.zhihu.data.AigcVoteVoter
 import com.github.zly2006.zhihu.data.DataHolder
-import com.github.zly2006.zhihu.data.Person
-import com.github.zly2006.zhihu.data.ZhihuJson
-import com.github.zly2006.zhihu.data.ZhihuJson.json
 import com.github.zly2006.zhihu.data.navDestination
 import com.github.zly2006.zhihu.filter.ContentOpenEventSupport
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.navigation.NavDestination
 import com.github.zly2006.zhihu.notification.NotificationSettingsStore
-import com.github.zly2006.zhihu.platform.androidSettingsStore
 import com.github.zly2006.zhihu.platform.androidUserMessageSink
 import com.github.zly2006.zhihu.util.HttpStatusException
 import com.github.zly2006.zhihu.util.ResolvedCollectionHtmlExportItem
@@ -63,13 +56,10 @@ import com.github.zly2006.zhihu.viewmodel.filter.BlockedQuestionAuthor
 import com.github.zly2006.zhihu.viewmodel.filter.BlockedUser
 import com.github.zly2006.zhihu.viewmodel.filter.getContentFilterDatabase
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.HttpMethod
-import io.ktor.serialization.kotlinx.json.json
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.put
@@ -79,26 +69,13 @@ interface AndroidContextPaginationEnvironment : PaginationEnvironment {
     val context: Context
 }
 
-private const val AIGC_VOTE_CLIENT_ID_KEY = "aigcVoteClientId"
-internal const val AIGC_VOTE_SERVER_URL_KEY = "aigcVoteServerUrl"
-private const val DEFAULT_ANDROID_AIGC_VOTE_SERVER_URL = "https://aigc-vote.ai.fintechedu.cn"
-
 open class SharedAndroidPaginationEnvironment(
     override val context: Context,
     override val allowGuestAccess: Boolean,
     private val accountStore: ZhihuAccountStore,
 ) : AndroidContextPaginationEnvironment,
-    CollectionContentEnvironment,
-    AutoCloseable {
-    private val settingsStore by lazy { androidSettingsStore(context) }
+    CollectionContentEnvironment {
     private val userMessageSink by lazy { androidUserMessageSink(context) }
-    private val aigcVoteClient = lazy {
-        HttpClient {
-            install(ContentNegotiation) {
-                json(json)
-            }
-        }
-    }
 
     override val accountClient: ZhihuAccountClient
         get() = accountStore.client
@@ -123,34 +100,6 @@ open class SharedAndroidPaginationEnvironment(
         return owner.request(url, method, profile, useCookies, block)
     }
 
-    override fun close() {
-        if (aigcVoteClient.isInitialized()) aigcVoteClient.value.close()
-    }
-
-    override fun isAigcVoteEnabled(): Boolean =
-        settingsStore.getBoolean(AIGC_MARKING_ENABLED_PREFERENCE_KEY, false)
-
-    override fun aigcVoteHttpClient(): HttpClient = aigcVoteClient.value
-
-    override fun aigcVoteBaseUrl(): String = aigcVoteServerUrl()
-
-    override fun aigcVoteClientId(): String = aigcVoteClientIdValue()
-
-    override fun aigcVoteVoter(): AigcVoteVoter? =
-        accountStore.client
-            .load()
-            .self
-            ?.let { raw ->
-                runCatching { ZhihuJson.decodeJson<Person>(raw) }.getOrNull()
-            }?.let { self ->
-                AigcVoteVoter(
-                    id = self.id,
-                    name = self.name,
-                    urlToken = self.urlToken,
-                    avatarUrl = self.avatarUrl,
-                )
-            }
-
     override suspend fun <T> withAuthenticatedClient(
         block: suspend (client: HttpClient, cookies: Map<String, String>) -> T,
     ): T = accountStore.client.withAuthenticatedClient(block)
@@ -158,20 +107,6 @@ open class SharedAndroidPaginationEnvironment(
     override fun authenticatedCookies(): Map<String, String> {
         val session = accountStore.client.load()
         return session.cookies.takeIf { session.login }.orEmpty()
-    }
-
-    private fun aigcVoteServerUrl(): String =
-        settingsStore
-            .getString(AIGC_VOTE_SERVER_URL_KEY, DEFAULT_ANDROID_AIGC_VOTE_SERVER_URL)
-            .ifBlank { DEFAULT_ANDROID_AIGC_VOTE_SERVER_URL }
-
-    private fun aigcVoteClientIdValue(): String {
-        settingsStore.getStringOrNull(AIGC_VOTE_CLIENT_ID_KEY)?.takeIf { it.isNotBlank() }?.let {
-            return it
-        }
-        val id = UUID.randomUUID().toString()
-        settingsStore.putString(AIGC_VOTE_CLIENT_ID_KEY, id)
-        return id
     }
 
     override suspend fun handleFetchFailure(
@@ -450,9 +385,7 @@ fun PaginationViewModel<*>.paginationEnvironment(context: Context): AndroidConte
 actual fun rememberPaginationEnvironment(allowGuestAccess: Boolean): PaginationEnvironment {
     val context = LocalContext.current
     val store = rememberZhihuAccountStore()
-    val environment = remember(context, allowGuestAccess, store) { SharedAndroidPaginationEnvironment(context, allowGuestAccess, store) }
-    DisposableEffect(environment) { onDispose(environment::close) }
-    return environment
+    return remember(context, allowGuestAccess, store) { SharedAndroidPaginationEnvironment(context, allowGuestAccess, store) }
 }
 
 fun PaginationViewModel<*>.refresh(context: Context) {

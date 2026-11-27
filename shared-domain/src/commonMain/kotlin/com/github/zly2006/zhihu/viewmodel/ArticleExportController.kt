@@ -30,14 +30,11 @@ import com.github.zly2006.zhihu.platform.isArticleImageExportSupported
 import com.github.zly2006.zhihu.util.AppLog
 import com.github.zly2006.zhihu.util.ArticleExportComment
 import com.github.zly2006.zhihu.util.buildArticleExportCommentsHtml
-import com.github.zly2006.zhihu.util.buildArticleExportFileName
-import com.github.zly2006.zhihu.util.buildArticleExportHtml
 import com.github.zly2006.zhihu.util.formatFullDateTime
 import com.github.zly2006.zhihu.util.prepareArticleExportComment
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 internal class ArticleExportController(
@@ -109,23 +106,14 @@ internal class ArticleExportController(
             return
         }
 
-        if (environment.requiresHtmlExportPermission() && !environment.hasImageExportPermission()) {
-            withContext(Dispatchers.Main) {
-                environment.requestImageExportPermission()
-                onPermissionRequested()
-                userMessages.showShortMessage(DomainStrings.htmlPermission)
-                onComplete(false)
-            }
-            return
-        }
-
         try {
-            val completionMessage = withContext(Dispatchers.Default) {
-                environment.exportHtml(requireExportSourceContent(), includeAppAttribution)
-            }
-            withContext(Dispatchers.Main) {
-                userMessages.showLongMessage(completionMessage)
-                onComplete(true)
+            withExportAccount(environment, httpClient) {
+                if (environment.requiresHtmlExportPermission() && !ensureExportPermission(environment, DomainStrings.htmlPermission, onComplete)) return@withExportAccount
+                ensureExportAccountActive()
+                val result = withContext(Dispatchers.Default) {
+                    environment.exportHtml(requireExportSourceContent(), includeAppAttribution)
+                }
+                completeExport(result, onComplete)
             }
         } catch (e: CancellationException) {
             throw e
@@ -160,22 +148,10 @@ internal class ArticleExportController(
             return
         }
 
-        if (!environment.hasImageExportPermission()) {
-            withContext(Dispatchers.Main) {
-                environment.requestImageExportPermission()
-                onPermissionRequested()
-                userMessages.showShortMessage(DomainStrings.imagePermission)
-                onComplete(false)
-            }
-            return
-        }
-
-        var preparedWebView: PreparedArticleExportContent? = null
-        var bitmap: Any? = null
-        val renderer = environment.articleImageExportRenderer()
-        var exportError: Throwable? = null
         try {
-            try {
+            withExportAccount(environment, httpClient) {
+                if (!ensureExportPermission(environment, DomainStrings.imagePermission, onComplete)) return@withExportAccount
+                ensureExportAccountActive()
                 val commentsHtml = if (includeComments && commentCount > 0) {
                     buildArticleExportCommentsHtml(
                         comments = fetchExportComments(environment, commentCount),
@@ -184,55 +160,55 @@ internal class ArticleExportController(
                 } else {
                     ""
                 }
-                preparedWebView = renderer.prepareExportWebView(
-                    htmlContent = buildArticleExportHtml(
-                        loadAssetText = environment::loadExportAssetText,
-                        content = requireExportSourceContent(),
-                        includeAppAttribution = includeAppAttribution,
-                        extraSectionsHtml = commentsHtml,
-                    ),
-                    timeoutMs = if (includeComments) 18_000L else 15_000L,
+                ensureExportAccountActive()
+                val result = environment.exportImage(
+                    content = requireExportSourceContent(),
+                    includeAppAttribution = includeAppAttribution,
+                    extraSectionsHtml = commentsHtml,
+                    includeComments = includeComments,
                 )
-                val capturedBitmap = renderer.captureExportBitmap(preparedWebView)
-                bitmap = capturedBitmap
-                withContext(Dispatchers.Default) {
-                    environment.saveImageToMediaStore(
-                        displayName = buildArticleExportFileName(
-                            content = requireExportSourceContent(),
-                            extension = "jpg",
-                        ),
-                        bitmap = capturedBitmap,
-                    )
-                }
-                withContext(Dispatchers.Main) {
-                    userMessages.showLongMessage(if (includeComments) DomainStrings.imageCommentsSaved else DomainStrings.imageSaved)
+                completeExport(result, onComplete)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.e("ArticleViewModel", "Image export failed", e)
+            withContext(Dispatchers.Main) {
+                userMessages.showShortMessage(
+                    if (includeComments) DomainStrings.imageCommentsExportFailed(e.message.orEmpty()) else DomainStrings.imageExportFailed(e.message.orEmpty()),
+                )
+                onComplete(false)
+            }
+        }
+    }
+
+    private suspend fun ensureExportPermission(
+        environment: ArticleExportEnvironment,
+        permissionMessage: String,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean {
+        val permission = environment.ensureImageExportPermission()
+        if (permission == ArticleExportPermission.Granted) return true
+        withContext(Dispatchers.Main) {
+            if (permission == ArticleExportPermission.RequestStarted) {
+                onPermissionRequested()
+                userMessages.showShortMessage(permissionMessage)
+            } else {
+                userMessages.showShortMessage(DomainStrings.photosPermissionDenied)
+            }
+            onComplete(false)
+        }
+        return false
+    }
+
+    private suspend fun completeExport(result: ArticleExportResult, onComplete: (Boolean) -> Unit) {
+        withContext(Dispatchers.Main) {
+            when (result) {
+                is ArticleExportResult.Completed -> {
+                    userMessages.showLongMessage(result.completionMessage)
                     onComplete(true)
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.e("ArticleViewModel", "Image export failed", e)
-                withContext(Dispatchers.Main) {
-                    userMessages.showShortMessage(
-                        if (includeComments) DomainStrings.imageCommentsExportFailed(e.message.orEmpty()) else DomainStrings.imageExportFailed(e.message.orEmpty()),
-                    )
-                    onComplete(false)
-                }
-            }
-        } catch (error: Throwable) {
-            exportError = error
-            throw error
-        } finally {
-            withContext(NonCancellable) {
-                val recycleError = runCatching { bitmap?.let { renderer.recycleExportBitmap(it) } }.exceptionOrNull()
-                val destroyError = runCatching { preparedWebView?.let { renderer.destroyExportWebView(it) } }.exceptionOrNull()
-                val primary = exportError ?: recycleError ?: destroyError
-                for (error in arrayOf(recycleError, destroyError)) {
-                    if (primary != null && error != null && error !== primary && primary.suppressedExceptions.none { it === error }) {
-                        primary.addSuppressed(error)
-                    }
-                }
-                if (exportError == null && primary != null) throw primary
+                ArticleExportResult.Cancelled -> onComplete(false)
             }
         }
     }

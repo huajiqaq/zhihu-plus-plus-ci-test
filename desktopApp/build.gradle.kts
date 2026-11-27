@@ -15,6 +15,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import buildlogic.desktopJavaPlatform
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
 import org.gradle.jvm.tasks.Jar
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
@@ -45,9 +51,74 @@ aboutLibraries {
     }
 }
 
+/** POM 只描述 Java 包装层；原生 FFmpeg 的静态链接组件使用自己的原许可。 */
+abstract class MergeDesktopLicenses : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val gradleManifest: RegularFileProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val nativeLicenses: DirectoryProperty
+
+    @get:Input
+    abstract val platform: Property<String>
+
+    @get:OutputFile
+    abstract val outputFile: RegularFileProperty
+
+    @TaskAction
+    fun merge() {
+        val parser = JsonSlurper()
+        @Suppress("UNCHECKED_CAST")
+        val manifest = parser.parse(gradleManifest.get().asFile) as MutableMap<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val libraries = manifest.getValue("libraries") as MutableList<Map<String, Any>>
+        @Suppress("UNCHECKED_CAST")
+        val licenses = manifest.getValue("licenses") as MutableMap<String, Any>
+        val directory = nativeLicenses.get().asFile
+        @Suppress("UNCHECKED_CAST")
+        val sources = parser.parse(directory.resolve("sources.json")) as Map<String, Any>
+        (sources.getValue("components") as List<*>).forEach { entry ->
+            @Suppress("UNCHECKED_CAST")
+            val component = entry as Map<String, Any>
+            val platforms = component["platforms"] as? List<*>
+            if (platforms != null && platform.get().substringBefore('-') !in platforms) return@forEach
+            val id = component.getValue("id").toString()
+            val licenseId = "bytedeco-$id"
+            val content = (component.getValue("licenseFiles") as List<*>).joinToString("\n\n") { path ->
+                val file = directory.resolve(path.toString()).canonicalFile
+                require(file.toPath().startsWith(directory.canonicalFile.toPath())) { "Invalid license path: $path" }
+                file.readText()
+            }
+            licenses[licenseId] = mapOf("name" to component.getValue("license"), "url" to component.getValue("source"), "content" to content, "hash" to licenseId)
+            libraries.removeAll { it["uniqueId"] == id }
+            libraries.add(
+                mapOf(
+                    "uniqueId" to id,
+                    "name" to component.getValue("name"),
+                    "artifactVersion" to component.getValue("version"),
+                    "website" to component.getValue("source"),
+                    "licenses" to listOf(licenseId),
+                ),
+            )
+        }
+        outputFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(JsonOutput.toJson(manifest))
+        }
+    }
+}
+val mergeDesktopLicenses =
+    tasks.register<MergeDesktopLicenses>("mergeDesktopLicenses") {
+        dependsOn(tasks.named("exportLibraryDefinitions"))
+        gradleManifest.set(desktopLicenseManifest)
+        nativeLicenses.set(layout.projectDirectory.dir("src/main/resources/META-INF/licenses/bytedeco"))
+        platform.set(desktopJavaPlatform())
+        outputFile.set(layout.buildDirectory.file("generated/desktop-licenses/aboutlibraries.json"))
+    }
 tasks.named<ProcessResources>("processResources") {
-    dependsOn(tasks.named("exportLibraryDefinitions"))
-    from(desktopLicenseManifest)
+    from(mergeDesktopLicenses.flatMap { it.outputFile })
     if (rootProject.extensions.extraProperties.has("zhihuUpstreamInputs")) {
         from(File(rootProject.extensions.extraProperties["zhihuUpstreamInputs"] as String, "assets"))
     }
@@ -82,24 +153,210 @@ configurations.named("runtimeClasspath") {
     }
 }
 
+val desktopNativePlatform = desktopJavaPlatform()
+val desktopLauncher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
+
 dependencies {
     implementation(projects.shared)
     implementation(project(":shared-feature-settings"))
     runtimeOnly(libs.dbus.java.transport.native.unixsocket)
+    runtimeOnly(variantOf(libs.javacpp) { classifier(desktopNativePlatform.get()) }) { isTransitive = false }
+    runtimeOnly(variantOf(libs.ffmpeg) { classifier(desktopNativePlatform.get()) }) { isTransitive = false }
     implementation(project(":shared-ui-foundation"))
     implementation(project(":shared-ui-components"))
     implementation(libs.jb.compose.ui)
     implementation(libs.jb.compose.components.resources)
 }
 
+/** 对副本进行本地签名，不修改 CMake/Swift 输出或其它应用的文件。 */
+abstract class SignMacosDesktopHelpers @Inject constructor(
+    private val fileSystem: FileSystemOperations,
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val unsignedResources: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val unsignedShareLibrary: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val signedResources: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val signedShareLibrary: DirectoryProperty
+
+    @TaskAction
+    fun sign() {
+        val resources = signedResources.get().asFile
+        val share = signedShareLibrary.get().asFile
+        fileSystem.sync {
+            from(unsignedResources)
+            into(resources)
+            filePermissions { unix("rwxr-xr-x") }
+        }
+        fileSystem.sync {
+            from(unsignedShareLibrary)
+            into(share)
+            filePermissions { unix("rwxr-xr-x") }
+        }
+        val binaries = listOf(
+            resources.resolve("common/reading/zhihu-reading-host"),
+            resources.resolve("common/native-notifications/libZhihuPortableNotifications.dylib"),
+            share.resolve("libZhihuFileShare.dylib"),
+        )
+        binaries.forEach { binary ->
+            check(binary.isFile) { "Missing native binary: $binary" }
+            execOperations.exec { commandLine("/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", binary.absolutePath) }
+            execOperations.exec { commandLine("/usr/bin/codesign", "--verify", "--strict", binary.absolutePath) }
+        }
+    }
+}
+
+val prepareDesktopHelpers =
+    tasks.register<Sync>("prepareDesktopHelpers") {
+        filePermissions { unix("rwxr-xr-x") }
+        into(layout.buildDirectory.dir("generated/app-resources"))
+    }
+val desktopAppResources = objects.directoryProperty().convention(prepareDesktopHelpers.flatMap { it.destinationDirectory })
+val desktopHostOs = providers.systemProperty("os.name").get()
+if (desktopHostOs.startsWith("Windows", ignoreCase = true) || desktopHostOs.startsWith("Mac", ignoreCase = true)) {
+    val windows = desktopHostOs.startsWith("Windows", ignoreCase = true)
+    val nativeSource = layout.projectDirectory.dir("native-share")
+    val nativeBuild = layout.buildDirectory.dir("native-share/${desktopNativePlatform.get()}")
+    val nativeOutput = nativeBuild.map { it.dir("out") }
+    val nativeFileName = if (windows) "ZhihuFileShare.dll" else "libZhihuFileShare.dylib"
+    val cmake = providers.environmentVariable("CMAKE_COMMAND").orElse("cmake")
+    val jdkHome = desktopLauncher.map { it.metadata.installationPath.asFile.absolutePath }
+    val configureDesktopFileShare =
+        tasks.register<Exec>("configureDesktopFileShare") {
+            inputs.file(nativeSource.file("CMakeLists.txt"))
+            inputs.property("jdkHome", jdkHome)
+            inputs.property("platform", desktopNativePlatform)
+            outputs.file(nativeBuild.map { it.file("CMakeCache.txt") })
+            environment("JAVA_HOME", jdkHome.get())
+            commandLine(
+                cmake.get(), "-S", nativeSource.asFile.absolutePath, "-B", nativeBuild.get().asFile.absolutePath,
+                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=${nativeOutput.get().asFile.absolutePath}",
+                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE=${nativeOutput.get().asFile.absolutePath}",
+                "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${nativeOutput.get().asFile.absolutePath}",
+                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${nativeOutput.get().asFile.absolutePath}",
+            )
+            if (windows) {
+                args("-A", "x64", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")
+            } else {
+                args("-DCMAKE_OSX_ARCHITECTURES=${if (desktopNativePlatform.get().endsWith("arm64")) "arm64" else "x86_64"}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0")
+            }
+        }
+    val buildDesktopFileShare =
+        tasks.register<Exec>("buildDesktopFileShare") {
+            dependsOn(configureDesktopFileShare)
+            inputs.dir(nativeSource)
+            inputs.file(nativeBuild.map { it.file("CMakeCache.txt") })
+            outputs.file(nativeOutput.map { it.file(nativeFileName) })
+            environment("JAVA_HOME", jdkHome.get())
+            commandLine(cmake.get(), "--build", nativeBuild.get().asFile.absolutePath, "--config", "Release", "--target", "ZhihuFileShare")
+            doLast { outputs.files.forEach { file -> check(file.isFile) { "Missing file-share library: $file" } } }
+        }
+    if (windows) {
+        tasks.named<ProcessResources>("processResources") {
+            dependsOn(buildDesktopFileShare)
+            from(nativeOutput.map { it.file(nativeFileName) }) { into("native-share") }
+        }
+    } else {
+        val signMacosDesktopHelpers =
+            tasks.register<SignMacosDesktopHelpers>("signMacosDesktopHelpers") {
+                dependsOn(buildDesktopFileShare)
+                unsignedResources.set(prepareDesktopHelpers.flatMap { it.destinationDirectory })
+                unsignedShareLibrary.set(nativeOutput.map { it.file(nativeFileName) })
+                signedResources.set(layout.buildDirectory.dir("generated/signed-app-resources"))
+                signedShareLibrary.set(layout.buildDirectory.dir("generated/signed-native-share"))
+            }
+        desktopAppResources.set(signMacosDesktopHelpers.flatMap { it.signedResources })
+        tasks.named<ProcessResources>("processResources") {
+            from(signMacosDesktopHelpers.flatMap { it.signedShareLibrary }) { into("native-share") }
+        }
+    }
+    val notificationsSource = layout.projectDirectory.dir("native-notifications-portable")
+    val notificationsBuild = layout.buildDirectory.dir("native-notifications/${desktopNativePlatform.get()}")
+    val notificationsOutput = notificationsBuild.map { it.dir("out") }
+    val notificationsFileNames =
+        if (windows) listOf("ZhihuPortableNotifications.dll", "ZhihuNotificationActivator.exe") else listOf("libZhihuPortableNotifications.dylib")
+    val configureDesktopNotifications =
+        tasks.register<Exec>("configureDesktopNotifications") {
+            inputs.file(notificationsSource.file("CMakeLists.txt"))
+            inputs.property("jdkHome", jdkHome)
+            inputs.property("platform", desktopNativePlatform)
+            outputs.file(notificationsBuild.map { it.file("CMakeCache.txt") })
+            environment("JAVA_HOME", jdkHome.get())
+            commandLine(
+                cmake.get(), "-S", notificationsSource.asFile.absolutePath, "-B", notificationsBuild.get().asFile.absolutePath,
+                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=${notificationsOutput.get().asFile.absolutePath}",
+                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE=${notificationsOutput.get().asFile.absolutePath}",
+                "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${notificationsOutput.get().asFile.absolutePath}",
+                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${notificationsOutput.get().asFile.absolutePath}",
+            )
+            if (windows) {
+                args("-A", "x64")
+            } else {
+                args("-DCMAKE_OSX_ARCHITECTURES=${if (desktopNativePlatform.get().endsWith("arm64")) "arm64" else "x86_64"}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0")
+            }
+        }
+    val buildDesktopNotifications =
+        tasks.register<Exec>("buildDesktopNotifications") {
+            dependsOn(configureDesktopNotifications)
+            inputs.dir(notificationsSource)
+            inputs.file(notificationsBuild.map { it.file("CMakeCache.txt") })
+            outputs.files(notificationsFileNames.map { name -> notificationsOutput.map { it.file(name) } })
+            environment("JAVA_HOME", jdkHome.get())
+            commandLine(cmake.get(), "--build", notificationsBuild.get().asFile.absolutePath, "--config", "Release", "--target", "ZhihuPortableNotifications")
+            if (windows) args("ZhihuNotificationActivator")
+            doLast { outputs.files.forEach { file -> check(file.isFile) { "Missing notification binary: $file" } } }
+        }
+    prepareDesktopHelpers.configure {
+        dependsOn(buildDesktopNotifications)
+        from(notificationsOutput) {
+            include(notificationsFileNames)
+            into("common/native-notifications")
+        }
+    }
+}
+
+if (desktopHostOs.startsWith("Windows", ignoreCase = true) || desktopHostOs.startsWith("Mac", ignoreCase = true) || desktopHostOs.startsWith("Linux", ignoreCase = true)) {
+    val readingHost = project(":shared-reading").layout.buildDirectory.file(
+        when {
+            desktopHostOs.startsWith("Windows", ignoreCase = true) -> "reading-host/windows/out/zhihu-reading-host.exe"
+            desktopHostOs.startsWith("Mac", ignoreCase = true) -> "reading-host/macos/zhihu-reading-host"
+            else -> "reading-host/linux/out/zhihu-reading-host"
+        },
+    )
+    prepareDesktopHelpers.configure {
+        dependsOn(":shared-reading:buildReadingHost")
+        from(readingHost) { into("common/reading") }
+        doFirst { check(readingHost.get().asFile.isFile) { "Missing reading helper: ${readingHost.get().asFile}" } }
+    }
+    tasks.named<ProcessResources>("processResources") {
+        // jar 也编译系统朗读；CI 不必运行应用即可检查宿主 API。
+        dependsOn(prepareDesktopHelpers)
+    }
+    compose.desktop.application.nativeDistributions.appResourcesRootDir.set(desktopAppResources)
+    tasks.withType<JavaExec>().configureEach {
+        if (name == "run" || name == "runRelease") {
+            inputs.dir(desktopAppResources)
+            val helperName = readingHost.get().asFile.name
+            systemProperty("zhihu.reading.helper", desktopAppResources.get().file("common/reading/$helperName").asFile.absolutePath)
+        }
+    }
+}
+
 compose.resources {
     packageOfResClass = "com.github.zly2006.zhihu.desktop.resources"
 }
 
-fun currentDesktopNativeExcludes(): List<String> {
-    val osName = System.getProperty("os.name").lowercase()
-    val osArch = System.getProperty("os.arch").lowercase()
-    val isArm64 = osArch == "aarch64" || osArch == "arm64"
+fun currentDesktopNativeExcludes(platform: String): List<String> {
+    val osName = platform.substringBefore('-')
+    val isArm64 = platform.endsWith("-arm64")
     val sqliteTarget =
         when {
             osName.contains("mac") && isArm64 -> "osx_arm64"
@@ -139,13 +396,14 @@ fun currentDesktopNativeExcludes(): List<String> {
 
 tasks.withType<Jar>().configureEach {
     if (name == "packageReleaseUberJarForCurrentOS") {
-        exclude(currentDesktopNativeExcludes())
+        exclude(currentDesktopNativeExcludes(desktopNativePlatform.get()))
     }
 }
 
 compose.desktop {
     application {
         mainClass = "com.github.zly2006.zhihu.desktop.MainKt"
+        javaHome = desktopLauncher.get().metadata.installationPath.asFile.absolutePath
 
         buildTypes.release.proguard {
             isEnabled.set(true)
@@ -180,6 +438,11 @@ compose.desktop {
                 "jdk.zipfs",
             )
 
+            macOS {
+                infoPlist {
+                    extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>录制语音输入并转换为文字。</string>"
+                }
+            }
             linux {
                 iconFile.set(project.file("src/main/composeResources/drawable/desktop_icon.png"))
             }

@@ -45,10 +45,12 @@ import com.github.zly2006.zhihu.navigation.MainTabs
 import com.github.zly2006.zhihu.navigation.rememberAppNavHost
 import com.github.zly2006.zhihu.notification.AppleSystemNotificationHost
 import com.github.zly2006.zhihu.notification.installAppleSystemNotificationDelegate
+import com.github.zly2006.zhihu.platform.NativeFileDeliveryHost
 import com.github.zly2006.zhihu.platform.applySavedAppLanguage
 import com.github.zly2006.zhihu.platform.isSoftwareKeyboardVisible
 import com.github.zly2006.zhihu.platform.rememberExternalUrlOpener
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
+import com.github.zly2006.zhihu.reading.ReadingPlayerHost
 import com.github.zly2006.zhihu.theme.ZhihuTheme
 import com.github.zly2006.zhihu.ui.components.AppStartupSplash
 import com.github.zly2006.zhihu.ui.components.LocalPageTurnDispatcher
@@ -90,7 +92,11 @@ fun makeIosViewController(): UIViewController = ComposeUIViewController(
             ZhihuTheme {
                 WindowUserMessageHost {
                     Box(Modifier.fillMaxSize()) {
-                        IosZhihuMain()
+                        NativeFileDeliveryHost {
+                            ReadingPlayerHost {
+                                IosZhihuMain()
+                            }
+                        }
                         if (lifecycleState == Lifecycle.State.RESUMED && !keyboardVisible) {
                             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                                 PageTurnFab(dispatcher = pageTurnDispatcher)

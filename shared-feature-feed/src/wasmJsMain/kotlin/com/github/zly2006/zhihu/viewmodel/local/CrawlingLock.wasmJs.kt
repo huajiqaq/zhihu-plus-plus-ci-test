@@ -17,5 +17,46 @@
 
 package com.github.zly2006.zhihu.viewmodel.local
 
-internal actual fun tryAcquireCrawlingLock(databasePath: String): AutoCloseable? =
-    throw UnsupportedOperationException("浏览器不支持后台抓取推荐内容")
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+internal actual suspend fun tryAcquireCrawlingLock(databasePath: String): AutoCloseable? = suspendCancellableCoroutine { continuation ->
+    var request: BrowserCrawlingLock? = null
+    request = acquireBrowserCrawlingLock(databasePath) { result ->
+        when (result) {
+            1 -> {
+                val lease = AutoCloseable { request?.release() }
+                continuation.resume(lease) { _, value, _ -> value?.close() }
+            }
+            0 -> continuation.resume(null) { _, _, _ -> }
+            else -> continuation.resumeWithException(IllegalStateException("浏览器未能取得本地推荐锁，请使用支持 Web Locks 的安全页面"))
+        }
+    }
+    continuation.invokeOnCancellation { request?.release() }
+}
+
+private external interface BrowserCrawlingLock : JsAny {
+    fun release()
+}
+
+/** Web Locks 随页面销毁释放，异步取得的租约在取消时也必须归还。 */
+@JsFun(
+    """(database, done) => {
+        let closed = false, unlock = null;
+        const handle = {release() { closed = true; if (unlock) { unlock(); unlock = null; } }};
+        queueMicrotask(() => {
+            if (closed) return;
+            if (!globalThis.isSecureContext || !navigator.locks) { done(-1); return; }
+            navigator.locks.request('zhihu++:crawling:' + database, {ifAvailable: true}, lock => {
+                if (closed) return;
+                if (!lock) { done(0); return; }
+                return new Promise(resolve => {
+                    unlock = resolve;
+                    done(1);
+                });
+            }).catch(() => { if (!closed) done(-1); });
+        });
+        return handle;
+    }""",
+)
+private external fun acquireBrowserCrawlingLock(database: String, done: (Int) -> Unit): BrowserCrawlingLock

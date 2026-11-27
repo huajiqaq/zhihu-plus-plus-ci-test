@@ -118,6 +118,8 @@ actual val isPageTurnSupported: Boolean = true
 
 actual val isAnswerSwipeSupported: Boolean = true
 
+actual val defaultAnswerSwitchMode: String = "vertical"
+
 @Composable
 actual fun rememberSystemUrlOpener(): SystemUrlOpener {
     val context = LocalContext.current

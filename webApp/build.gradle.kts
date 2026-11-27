@@ -15,7 +15,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsRootExtension
 import org.jetbrains.kotlin.gradle.targets.js.webpack.KotlinWebpack
 import org.jetbrains.kotlin.gradle.targets.js.webpack.KotlinWebpackConfig
 import org.jetbrains.kotlin.gradle.targets.js.webpack.WebpackDevtool
@@ -33,7 +36,9 @@ val prepareWebBridge =
     tasks.register<Sync>("prepareWebBridge") {
         from(rootProject.layout.projectDirectory.dir("misc/zhihu-web-bridge")) { include("*.user.js") }
         from(rootProject.layout.projectDirectory.file("LICENSE"))
-        from(rootProject.layout.projectDirectory.file("shared-domain/src/commonMain/resources/article_export_template.html"))
+        from(rootProject.layout.projectDirectory.dir("shared-domain/src/commonMain/resources")) {
+            include("article_export_template.html", "footnotes.js")
+        }
         into(layout.buildDirectory.dir("generated/web-bridge"))
     }
 
@@ -66,13 +71,137 @@ kotlin {
             }
     }
     sourceSets.wasmJsMain {
-        resources.srcDir(tasks.named("exportLibraryDefinitions").map { webLicenseDirectory.get() })
         resources.srcDir(prepareWebBridge)
         dependencies {
             implementation(projects.shared)
             implementation(libs.jb.compose.ui)
+            // 不 import 到应用 bundle；只由录音流程按需加载本地 UMD 文件。
+            implementation(npm("@ffmpeg/core", libs.versions.ffmpegWasm.get()))
         }
     }
+}
+
+/** 把 npm 与静态链接编解码器的原许可合并到应用实际展示的清单中。 */
+abstract class MergeWebLicenses : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val gradleManifest: RegularFileProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val npmMetadata: ConfigurableFileCollection
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val codecLicenses: DirectoryProperty
+
+    @get:OutputFile
+    abstract val outputFile: RegularFileProperty
+
+    @TaskAction
+    fun merge() {
+        val parser = JsonSlurper()
+        @Suppress("UNCHECKED_CAST")
+        val manifest = parser.parse(gradleManifest.get().asFile) as MutableMap<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val libraries = manifest.getValue("libraries") as MutableList<Map<String, Any>>
+        @Suppress("UNCHECKED_CAST")
+        val licenses = manifest.getValue("licenses") as MutableMap<String, Any>
+        val codecDirectory = codecLicenses.get().asFile
+        @Suppress("UNCHECKED_CAST")
+        val sources = parser.parse(codecDirectory.resolve("sources.json")) as Map<String, Any>
+        val components = sources.getValue("components") as List<*>
+        components.forEach { entry ->
+            @Suppress("UNCHECKED_CAST")
+            val component = entry as Map<String, Any>
+            val id = "ffmpegwasm-${component.getValue("id")}"
+            val files = component.getValue("licenseFiles") as List<*>
+            val content = files.joinToString("\n\n") { path ->
+                val file = codecDirectory.resolve(path.toString()).canonicalFile
+                require(file.toPath().startsWith(codecDirectory.canonicalFile.toPath())) { "Invalid license path: $path" }
+                file.readText()
+            }
+            licenses[id] = mapOf("name" to component.getValue("license"), "url" to component.getValue("source"), "content" to content, "hash" to id)
+            libraries.add(
+                mapOf(
+                    "uniqueId" to "native:$id",
+                    "name" to component.getValue("name"),
+                    "artifactVersion" to component.getValue("version"),
+                    "website" to component.getValue("source"),
+                    "licenses" to listOf(id),
+                ),
+            )
+        }
+        npmMetadata.files.filter { it.name == "package.json" }.forEach { file ->
+            @Suppress("UNCHECKED_CAST")
+            val pkg = parser.parse(file) as Map<String, Any>
+            val name = pkg.getValue("name").toString()
+            val id = "npm:$name"
+            val content =
+                if (name == "@ffmpeg/core") {
+                    codecDirectory.resolve("ffmpeg/COPYING.GPLv2").readText() + "\n\n" + codecDirectory.resolve("NOTICE.txt").readText()
+                } else {
+                    file.parentFile.resolve("LICENSE").readText()
+                }
+            licenses[id] = mapOf("name" to pkg.getValue("license"), "content" to content, "hash" to id)
+            libraries.removeAll { it["uniqueId"] == id }
+            libraries.add(
+                mapOf(
+                    "uniqueId" to id,
+                    "name" to name,
+                    "artifactVersion" to pkg.getValue("version"),
+                    "website" to (pkg["homepage"] ?: "https://www.npmjs.com/package/$name"),
+                    "licenses" to listOf(id),
+                ),
+            )
+        }
+        outputFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(JsonOutput.toJson(manifest))
+        }
+    }
+}
+
+val wasmNode = rootProject.extensions.getByType<WasmNodeJsRootExtension>()
+val npmModules = wasmNode.rootPackageDirectory.map { it.dir("node_modules") }
+val prepareWebNpmResources =
+    tasks.register<Sync>("prepareWebNpmResources") {
+        // 只依赖 package.json/npm 安装，不依赖 webpack/compileSync，以免 processResources 形成环。
+        dependsOn(wasmNode.npmInstallTaskProvider)
+        from(npmModules.map { it.dir("@ffmpeg/core/dist/umd") }) {
+            include("ffmpeg-core.js", "ffmpeg-core.wasm")
+            into("voice-codec")
+        }
+        from(npmModules.map { it.file("@ffmpeg/core/package.json") }) { into("voice-codec") }
+        from(npmModules.map { it.dir("katex/dist") }) {
+            include("katex.min.css", "fonts/**")
+            into("export/katex")
+        }
+        from(npmModules.map { it.file("katex/LICENSE") }) { into("export/katex") }
+        from(npmModules.map { it.file("html2canvas-pro/LICENSE") }) { into("export/html2canvas-pro") }
+        from(npmModules.map { it.file("fflate/LICENSE") }) { into("export/fflate") }
+        into(layout.buildDirectory.dir("generated/web-npm"))
+        val modules = npmModules
+        doFirst {
+            listOf("@ffmpeg/core/dist/umd/ffmpeg-core.js", "@ffmpeg/core/dist/umd/ffmpeg-core.wasm", "katex/dist/katex.min.css", "katex/LICENSE", "html2canvas-pro/LICENSE", "fflate/LICENSE")
+                .forEach { path -> check(modules.get().file(path).asFile.isFile) { "Missing npm resource: $path" } }
+            check(modules.get().dir("katex/dist/fonts").asFile.listFiles().orEmpty().any { it.extension == "woff2" }) { "Missing KaTeX fonts" }
+        }
+    }
+val mergeWebLicenses =
+    tasks.register<MergeWebLicenses>("mergeWebLicenses") {
+        dependsOn(tasks.named("exportLibraryDefinitions"), wasmNode.npmInstallTaskProvider)
+        gradleManifest.set(webLicenseDirectory.map { it.file("aboutlibraries.json") })
+        npmMetadata.from(npmModules.map { directory ->
+            listOf("@ffmpeg/core/package.json", "katex/package.json", "katex/LICENSE", "html2canvas-pro/package.json", "html2canvas-pro/LICENSE", "fflate/package.json", "fflate/LICENSE")
+                .map { directory.file(it) }
+        })
+        codecLicenses.set(layout.projectDirectory.dir("src/wasmJsMain/resources/voice-codec/licenses"))
+        outputFile.set(layout.buildDirectory.file("generated/web-licenses/aboutlibraries.json"))
+    }
+kotlin.sourceSets.named("wasmJsMain") {
+    resources.srcDir(prepareWebNpmResources)
+    resources.srcDir(mergeWebLicenses.flatMap { it.outputFile }.map { it.asFile.parentFile })
 }
 
 val productionWebpack =

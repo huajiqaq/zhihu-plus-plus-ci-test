@@ -50,6 +50,7 @@ import com.github.zly2006.zhihu.navigation.NavDestination
 import com.github.zly2006.zhihu.navigation.Notification
 import com.github.zly2006.zhihu.notification.NotificationType
 import com.github.zly2006.zhihu.platform.SettingsStore
+import com.github.zly2006.zhihu.platform.defaultAnswerSwitchMode
 import com.github.zly2006.zhihu.platform.isAnswerSwipeSupported
 import com.github.zly2006.zhihu.platform.isPageTurnSupported
 import com.github.zly2006.zhihu.platform.platformName
@@ -187,7 +188,7 @@ private val requiresTiqianMarkdown = SettingsSearchRequirement(
 private val requiresAnswerSwitch = SettingsSearchRequirement(
     hint = { SettingsStrings.requiresAnswerSwitch },
     parent = { Account.ReadingSettings(setting = "answerSwitchMode") },
-    isMet = { settings -> rememberObservedSetting(settings, "answerSwitchMode") { getString("answerSwitchMode", "vertical") }.value != "off" },
+    isMet = { settings -> rememberObservedSetting(settings, "answerSwitchMode") { getString("answerSwitchMode", defaultAnswerSwitchMode) }.value != "off" },
 )
 private val requiresQualityFilter = SettingsSearchRequirement(
     hint = { SettingsStrings.requiresQualityFilter },

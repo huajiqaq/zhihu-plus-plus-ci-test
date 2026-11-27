@@ -107,7 +107,7 @@ internal fun CommentScreenMobileComposer(
         }
     }
     if (composerOpen) {
-        val recording by rememberUpdatedState(voiceRecorder.isRecording)
+        val recording by rememberUpdatedState(voiceRecorder.isRecording || voiceRecorder.isBusy)
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),

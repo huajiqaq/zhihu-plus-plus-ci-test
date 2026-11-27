@@ -30,7 +30,6 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationEventHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.github.zly2006.zhihu.i18n.DomainStrings
-import com.github.zly2006.zhihu.navigation.isWebPageUrl
 import com.github.zly2006.zhihu.viewmodel.filter.FilterableContent
 import com.github.zly2006.zhihu.viewmodel.filter.KeywordSemanticMatcher
 import kotlinx.io.files.Path
@@ -39,14 +38,15 @@ actual val platformBottomBarItemLimit: Int? = null
 actual val platformName = "Web"
 actual val isJvm = false
 actual val isNative = false
-actual val isAigcVoteSupported = false
+actual val isAigcVoteSupported = true
 actual val isLiteVariant = false
 actual val isBlocklistNlpSupported = false
 actual val includesFullVariantLicenses = false
 actual val isArticleHtmlExportSupported = true
-actual val isArticleImageExportSupported = false
+actual val isArticleImageExportSupported = true
 actual val isPageTurnSupported = true
 actual val isAnswerSwipeSupported = true
+actual val defaultAnswerSwitchMode: String = "vertical"
 actual val platformKeywordSemanticMatcher: KeywordSemanticMatcher? = null
 
 actual suspend fun showNlpBlockedMessage(blocked: Collection<FilterableContent>): Unit =
@@ -74,24 +74,6 @@ actual fun rememberSystemUrlOpener(): SystemUrlOpener = rememberExternalUrlOpene
 @Composable
 actual fun rememberZhihuWebUrlOpener(): ZhihuWebUrlOpener = rememberExternalUrlOpener()
 
-@Composable
-actual fun rememberImageSaver(): ImageSaver {
-    val open = rememberExternalUrlOpener()
-    val messages = rememberUserMessageSink()
-    return remember(open, messages) {
-        object : ImageSaver {
-            override fun invoke(url: String) {
-                if (!isWebPageUrl(url)) {
-                    messages.showShortMessage(DomainStrings.invalidSaveLink)
-                    return
-                }
-                messages.showShortMessage(DomainStrings.webSaveImageHint)
-                open(url)
-            }
-        }
-    }
-}
-
 @JsFun("(text, done) => { try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); } catch { done(false); } }")
 private external fun writeClipboard(text: String, done: (Boolean) -> Unit)
 
@@ -102,29 +84,6 @@ actual fun rememberPlainTextClipboard(): PlainTextClipboard {
         object : PlainTextClipboard {
             override fun invoke(label: String, text: String) = writeClipboard(text) { copied ->
                 if (!copied) messages.showLongMessage(DomainStrings.clipboardDenied)
-            }
-        }
-    }
-}
-
-@JsFun("(url, unavailable) => { try { if (!navigator.share) { unavailable(); return; } navigator.share({url}).catch(e => { if (e.name !== 'AbortError') unavailable(); }); } catch { unavailable(); } }")
-private external fun shareImageLink(url: String, unavailable: () -> Unit)
-
-@Composable
-actual fun rememberImageSharer(): ImageSharer {
-    val messages = rememberUserMessageSink()
-    return remember(messages) {
-        object : ImageSharer {
-            override fun invoke(url: String) {
-                if (!isWebPageUrl(url)) {
-                    messages.showShortMessage(DomainStrings.invalidShareLink)
-                    return
-                }
-                shareImageLink(url) {
-                    writeClipboard(url) { copied ->
-                        messages.showShortMessage(if (copied) DomainStrings.webShareFallbackCopied else DomainStrings.webShareFallbackDenied)
-                    }
-                }
             }
         }
     }

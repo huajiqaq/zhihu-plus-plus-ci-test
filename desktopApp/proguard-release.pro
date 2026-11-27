@@ -18,6 +18,23 @@
 -keep class com.sun.openjfx.** { *; }
 -keep class netscape.javascript.** { *; }
 
+# JavaCPP 的 Loader 通过注解、嵌套类型名和 JNI 查找 FFmpeg 映射。
+-keep class org.bytedeco.javacpp.* { *; }
+-keep class org.bytedeco.javacpp.annotation.** { *; }
+-keep class org.bytedeco.javacpp.indexer.** { *; }
+-keep class org.bytedeco.javacpp.presets.** { *; }
+# 同一 jar 中的 Maven 构建工具不属于应用运行时，不能为了它们引入 Maven。
+-dontwarn org.bytedeco.javacpp.tools.**
+-keep class org.bytedeco.ffmpeg.** { *; }
+-keep class org.bytedeco.javacv.FFmpegFrameRecorder { *; }
+-keep class org.bytedeco.javacv.FFmpegFrameRecorder$* { *; }
+# 未引入 JavaCV 的相机/OpenCV 适配器依赖；这些未使用的适配器仍需由 shrinker 删除。
+-dontwarn org.bytedeco.javacv.**
+
+# 系统分享 JNI 导出符号及原生回调保持固定名称。
+-keep class com.github.zly2006.zhihu.desktop.DesktopFileShareBridge { *; }
+-keep class com.github.zly2006.zhihu.notification.PortableNotificationBridge { *; }
+
 # WebKit JNI 与 NativeLibLoader 按名查找桥接类，裁剪会阻止 WebView 和网页登录启动。
 -keep class com.sun.webkit.** { *; }
 

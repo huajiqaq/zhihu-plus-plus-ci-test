@@ -26,6 +26,7 @@ import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.navigation.ArticleType
+import com.github.zly2006.zhihu.platform.UserMessageSink
 import com.github.zly2006.zhihu.util.ArticleExportComment
 import com.github.zly2006.zhihu.util.ArticleExportData
 import com.github.zly2006.zhihu.util.buildArticleExportCommentsHtml
@@ -334,7 +335,14 @@ class ArticleViewModelExportTest {
         ) {
             installZhihuCommonClientConfig(mutableMapOf(), "export-cancellation-test")
         }
-        val model = ArticleViewModel(Article(type = ArticleType.Article, id = 1L), client)
+        val messages = mutableListOf<String>()
+        val model = ArticleViewModel(
+            Article(type = ArticleType.Article, id = 1L),
+            client,
+            object : UserMessageSink {
+                override fun showShortMessage(message: String) { messages += message }
+            },
+        )
         var export: Job? = null
         try {
             for (failureStage in 0..2) {
@@ -426,22 +434,24 @@ class ArticleViewModelExportTest {
                 } else {
                     export.join()
                 }
-                val error = escapedError.await()
                 if (failureStage == 2) {
-                    assertSame(recycleError, error, "没有主异常时不能吞掉清理失败")
+                    assertFalse(escapedError.isCompleted, "已保存的产物不能因清理失败被报告为导出失败")
+                    assertTrue(messages.last().contains(DomainStrings.exportCleanupFailed), "清理失败必须有可见警告")
                     assertFalse(export.isCancelled)
                     assertEquals(true, completed)
                     assertEquals(1, saved)
+                    assertEquals(listOf(destroyError), recycleError.suppressedExceptions)
                 } else {
+                    val error = escapedError.await()
                     assertSame(originalCancellation.await(), error, "清理失败不能替换真实取消异常")
                     assertTrue(export.isCancelled)
                     assertNull(completed, "取消不能被报告为成功或普通失败")
                     assertEquals(0, saved)
+                    val expectedSuppressed = if (failureStage == 1) 2 else 1
+                    assertEquals(expectedSuppressed, error.suppressedExceptions.size)
+                    if (failureStage == 1) assertSame(recycleError, error.suppressedExceptions[0])
+                    assertSame(destroyError, error.suppressedExceptions.last())
                 }
-                val expectedSuppressed = if (failureStage == 1) 2 else 1
-                assertEquals(expectedSuppressed, error.suppressedExceptions.size)
-                if (failureStage == 1) assertSame(recycleError, error.suppressedExceptions[0])
-                assertSame(destroyError, error.suppressedExceptions.last())
                 assertEquals(if (failureStage == 0) 0 else 1, recycled)
                 assertEquals(1, destroyed, "回收抛错后仍必须进入实际主线程销毁")
             }

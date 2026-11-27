@@ -107,6 +107,10 @@ val syncDebugApp =
         from(rootProject.file("app/build/generated/aboutLibraries/liteDebug/res/raw/aboutlibraries.json")) {
             into("Contents/Resources")
         }
+        from(rootProject.file("shared-domain/src/commonMain/resources")) {
+            include("article_export_template.html", "footnotes.js")
+            into("Contents/Resources/export")
+        }
         from(sharedMacosResources) {
             into("Contents/Resources/compose-resources")
         }
@@ -123,6 +127,8 @@ val validateAndSignDebugApp =
                 "Contents/MacOS/ZhihuPlusPlusUiDebug",
                 "Contents/Resources/aboutlibraries.json",
                 "Contents/Resources/misc/emoji_mapping.json",
+                "Contents/Resources/export/article_export_template.html",
+                "Contents/Resources/export/footnotes.js",
             ),
         )
     }

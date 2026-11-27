@@ -28,6 +28,7 @@ import com.github.zly2006.zhihu.desktop.resources.Res
 import com.github.zly2006.zhihu.desktop.resources.desktop_icon
 import com.github.zly2006.zhihu.i18n.HostStrings
 import com.github.zly2006.zhihu.notification.LocalJvmNotificationWindow
+import com.github.zly2006.zhihu.notification.installPortableSystemNotifications
 import com.github.zly2006.zhihu.platform.applySavedAppLanguage
 import com.github.zly2006.zhihu.platform.platformSettingsStore
 import com.github.zly2006.zhihu.theme.ZhihuTheme
@@ -39,8 +40,11 @@ import org.jetbrains.compose.resources.painterResource
 fun main() {
     System.setProperty("java.awt.im.style", "below-the-spot")
     applySavedAppLanguage(platformSettingsStore())
-    val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
-    val instance = if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+    val operatingSystem = System.getProperty("os.name")
+    val windows = operatingSystem.startsWith("Windows", ignoreCase = true)
+    val macos = operatingSystem.startsWith("Mac", ignoreCase = true)
+    if (windows || macos) installPortableSystemNotifications()
+    val instance = if (operatingSystem.startsWith("Linux", ignoreCase = true)) {
         try {
             DesktopNotificationInstance.tryAcquire()
         } catch (_: Exception) {
@@ -75,7 +79,7 @@ fun main() {
                 }
                 CompositionLocalProvider(
                     LocalZhihuAccountStore provides accountStore,
-                    LocalJvmNotificationWindow provides wakeWindow.takeIf { windows || instance != null },
+                    LocalJvmNotificationWindow provides wakeWindow.takeIf { windows || macos || instance != null },
                 ) {
                     AppStartupSplash {
                         ZhihuTheme {

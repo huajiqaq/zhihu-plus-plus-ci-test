@@ -314,6 +314,10 @@ expect fun rememberReadingPlayerController(): ReadingPlayerController?
 
 expect val isReadingPlayerSupported: Boolean
 
+/** 安装宿主唯一播放器；导航不销毁会话，宿主销毁或切账号关闭所属语音资源。 */
+@Composable
+expect fun ReadingPlayerHost(content: @Composable () -> Unit)
+
 private val readingPreferencesJson = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true

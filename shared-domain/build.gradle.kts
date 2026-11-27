@@ -112,6 +112,11 @@ kotlin {
         findByName("appleMain")?.dependencies {
             implementation(libs.ktor.client.darwin)
         }
+        wasmJsMain.dependencies {
+            implementation(npm("html2canvas-pro", "2.6.5"))
+            implementation(npm("katex", "0.16.22"))
+            implementation(npm("fflate", "0.8.3"))
+        }
         jvmTest.dependencies {
             implementation(libs.jb.compose.ui.test)
             implementation(libs.jsoup)

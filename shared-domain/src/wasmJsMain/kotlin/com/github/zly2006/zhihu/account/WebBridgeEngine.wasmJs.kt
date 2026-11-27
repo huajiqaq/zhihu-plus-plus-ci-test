@@ -49,6 +49,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -69,11 +70,37 @@ private class WebBridgeEngine(
     override val config: HttpClientEngineConfig,
 ) : HttpClientEngineBase("ZhihuWebBridge"),
     BrowserAccountEngine {
+    override suspend fun sendMessage(owner: ZhihuAccountClient, receiverId: String, content: String): String {
+        val body = JsonObject(mapOf("receiver_id" to JsonPrimitive(receiverId), "content" to JsonPrimitive(content))).toString()
+        val (status, response) = owner.requestBrowserBusiness("messageSend", body = body)
+        check(status in 200..299) { "私信发送失败（HTTP $status），不会自动重发" }
+        return response
+    }
+
     @OptIn(InternalAPI::class)
     override suspend fun execute(data: HttpRequestData): HttpResponseData {
         val url = data.url
 
         fun denied(): Nothing = throw BrowserBridgeException(BrowserSessionStatus.Denied)
+        val business = webBusinessOperation(data)
+        val guestCompatible = business?.name in setOf("contentDetail", "topstoryRead", "questionFeedsRead") &&
+            (data.attributes.contains(anonymousBrowserRead) || data.attributes.getOrNull(browserRequestOwner)?.load()?.login != true)
+        if (business != null && !guestCompatible) {
+            if (url.protocol != URLProtocol.HTTPS || url.port != 443 || url.user != null || url.password != null ||
+                url.fragment.isNotEmpty() || url.toString().any(Char::isISOControl) || data.attributes.contains(anonymousBrowserRead)
+            ) denied()
+            // 共享 consumer 的签名/CSRF 不出页面；油猴从自己的账号快照重新生成。
+            val consumerHeaders = setOf("accept", "content-type", "referer", "user-agent", "x-api-version", "x-app-version", "x-app-za", "x-xsrftoken", "x-zse-93", "x-zse-96", "x-requested-with")
+            if (data.headers.entries().any { (name, values) -> name.lowercase() !in consumerHeaders || values.any { it.length > 4096 || it.any(Char::isISOControl) } }) denied()
+            val owner = data.attributes.getOrNull(browserRequestOwner) ?: denied()
+            val started = GMTDate()
+            val (status, body) = owner.requestBrowserBusiness(business.name, business.id, url.encodedQuery, webBusinessBody(data))
+            return HttpResponseData(
+                HttpStatusCode.fromValue(status), started,
+                headersOf(HttpHeaders.ContentType, "application/json; charset=utf-8"),
+                HttpProtocolVersion.HTTP_1_1, ByteReadChannel(body.encodeToByteArray()), callContext(),
+            )
+        }
         if (data.method != HttpMethod.Get ||
             data.body !== EmptyContent ||
             url.protocol != URLProtocol.HTTPS ||
@@ -148,10 +175,15 @@ private class WebBridgeEngine(
             if (data.attributes.contains(anonymousBrowserRead)) denied()
             id = data.attributes.getOrNull(browserHistoryOwner) ?: denied()
         }
-        if (data.attributes.contains(mobileBrowserRead) && op != "pinV2") denied()
         val owner = data.attributes.getOrNull(browserRequestOwner) ?: denied()
+        val authenticatedRead = owner.load().login && op !in setOf("profile", "history", "historySetting") && !data.attributes.contains(anonymousBrowserRead)
+        if (data.attributes.contains(mobileBrowserRead) && op != "pinV2" && !authenticatedRead) denied()
         val started = GMTDate()
-        val (status, body) = owner.browserRead(op, id, url.encodedQuery)
+        val (status, body) = if (authenticatedRead) {
+            owner.requestBrowserBusiness("existingRead", "$op/$id", url.encodedQuery)
+        } else {
+            owner.browserRead(op, id, url.encodedQuery)
+        }
         return HttpResponseData(
             HttpStatusCode.fromValue(status),
             started,
@@ -169,6 +201,7 @@ data class WebBridgeStatus(
     val profilePermission: String,
     val readIssue: WebBridgeIssue?,
     val cookieIssue: WebBridgeIssue?,
+    val businessPermissions: Set<String>,
 )
 
 enum class WebBridgeIssue(
@@ -213,7 +246,10 @@ suspend fun ZhihuAccountClient.requestBrowserBridgeStatus(): WebBridgeStatus = b
     if (!Regex("[0-9]+[.][0-9]+[.][0-9]+").matches(version)) invalid()
     val capabilities = data["capabilities"] as? JsonObject ?: invalid()
     val permission = data["permission"] as? JsonObject ?: invalid()
-    if (capabilities.keys != setOf("read", "cookie", "readIssue", "cookieIssue") || permission.keys != setOf("profile")) invalid()
+    if (capabilities.keys != setOf("read", "cookie", "readIssue", "cookieIssue") || permission.keys !in setOf(setOf("profile"), setOf("profile", "business"))) invalid()
+    val business = (permission["business"] as? JsonArray)?.map {
+        (it as? JsonPrimitive)?.takeIf { value -> value.isString && value.content in setOf("private", "interact", "create", "history") }?.content ?: invalid()
+    }?.toSet().orEmpty()
     val profile = (permission["profile"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
     if (profile !in setOf("denied", "checking", "granted")) invalid()
     fun issue(name: String): WebBridgeIssue? {
@@ -224,7 +260,7 @@ suspend fun ZhihuAccountClient.requestBrowserBridgeStatus(): WebBridgeStatus = b
         if (capabilities[name] != JsonPrimitive(value == null)) invalid()
         return value
     }
-    WebBridgeStatus(version, profile, issue("read"), issue("cookie"))
+    WebBridgeStatus(version, profile, issue("read"), issue("cookie"), business)
 }
 
 /** 通知只是重新核对的信号；不能据此宣告已授权或已登录。 */
@@ -244,7 +280,7 @@ private external fun watchBrowserBridgePermission(onChange: () -> Unit): Browser
 
 /** 登录交互不接收来自页面的 URL 或凭据；用户取消返回 false，取消端口仍传播协程取消。 */
 suspend fun ZhihuAccountClient.requestBrowserLoginAction(op: String): Boolean {
-    if (op != "authorizeProfile" && op != "cookieSignIn") throw BrowserBridgeException(BrowserSessionStatus.Denied)
+    if (op !in setOf("authorizeProfile", "cookieSignIn", "authorizePrivate", "authorizeInteractions", "authorizeCreation", "authorizeHistoryWrite")) throw BrowserBridgeException(BrowserSessionStatus.Denied)
     return browserAction(op) { status, body -> browserActionFlag(status, body, "authorized") }
 }
 
@@ -311,6 +347,12 @@ private suspend fun ZhihuAccountClient.browserRead(op: String, id: String, query
     }
 }
 
+internal fun ZhihuAccountClient.ownerVerificationForBusiness() {
+    reportBrowserVerification({ openBrowserVerification() }) {
+        browserAction("verificationCheck") { status, body -> browserActionFlag(status, body, "verified") }
+    }
+}
+
 /** 同步分发到油猴，保持点击的用户激活；只有确实打开官方页的监听器才会取消事件。 */
 @JsFun(
     """() => {
@@ -339,7 +381,7 @@ private external interface BrowserReadHandle : JsAny {
                 ((current.origin === 'http://127.0.0.1:8080' && ['/', '/index.html'].includes(current.pathname)) ||
                     (current.origin === 'https://zly2006.github.io' && ['/zhihu-plus-plus/', '/zhihu-plus-plus/index.html'].includes(current.pathname)));
         };
-        const loginAction = op === 'authorizeProfile' || op === 'cookieSignIn' || op === 'loginQrStart';
+        const loginAction = ['authorizeProfile', 'cookieSignIn', 'loginQrStart', 'authorizePrivate', 'authorizeInteractions', 'authorizeCreation', 'authorizeHistoryWrite'].includes(op);
         const gesture = loginAction || op === 'verificationCheck';
         const qr = op === 'loginQrStart' || op === 'loginQrPoll';
         const status = op === 'bridgeStatus';

@@ -65,6 +65,7 @@ actual fun WebLoginPane(onLoginSuccess: (String) -> Unit, onBrowserSessionVerifi
     var refreshing by remember(store) { mutableStateOf(false) }
     var failure by remember(store) { mutableStateOf<(() -> String)?>(null) }
     var awaitingConfirmation by remember(owner) { mutableStateOf(false) }
+    var businessPermissions by remember(owner) { mutableStateOf(emptySet<String>()) }
     val challenge by checkNotNull(owner.browserVerification).collectAsState()
     suspend fun refreshSession() {
         when (store.refreshBrowserSession()) {
@@ -85,6 +86,7 @@ actual fun WebLoginPane(onLoginSuccess: (String) -> Unit, onBrowserSessionVerifi
                 refreshing = true
                 try {
                     val bridge = owner.requestBrowserBridgeStatus()
+                    businessPermissions = bridge.businessPermissions
                     val issue = bridge.readIssue
                     if (issue != null) {
                         failure = { issue.message }
@@ -173,6 +175,43 @@ actual fun WebLoginPane(onLoginSuccess: (String) -> Unit, onBrowserSessionVerifi
             },
             modifier = Modifier.testTag("login_web_refresh"),
         )
+        if (status == BrowserSessionStatus.Authenticated) {
+            Text("业务权限只在本标签页有效，换账号或关闭页面后失效；可在油猴菜单撤销。授权后不会每次点赞重复询问。")
+            listOf(
+                "authorizePrivate" to "授权读取个人列表、草稿、通知和私信",
+                "authorizeInteractions" to "授权点赞、关注、收藏、评论及发送私信",
+                "authorizeCreation" to "授权创作、发布及图片语音上传",
+                "authorizeHistoryWrite" to "授权修改浏览历史",
+            ).forEach { (operation, label) ->
+                val permission = when (operation) {
+                    "authorizePrivate" -> "private"
+                    "authorizeInteractions" -> "interact"
+                    "authorizeCreation" -> "create"
+                    else -> "history"
+                }
+                AppButton(
+                    text = if (permission in businessPermissions) "$label（已授权）" else label,
+                    enabled = !refreshing,
+                    onClick = {
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            refreshing = true
+                            failure = null
+                            try {
+                                if (!owner.requestBrowserLoginAction(operation)) failure = { AccountStrings.webSessionDenied }
+                                businessPermissions = owner.requestBrowserBridgeStatus().businessPermissions
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                failure = { browserBridgeFailureMessage(error) }
+                            } finally {
+                                refreshing = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("login_web_$operation"),
+                )
+            }
+        }
         AppTextButton(text = AppStrings.installBridge, onClick = { open("https://zly2006.github.io/zhihu-plus-plus/zhihu-web-bridge.user.js") })
     }
 }

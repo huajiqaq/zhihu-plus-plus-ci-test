@@ -24,6 +24,8 @@ import {MessageChannel} from 'node:worker_threads';
 const userscript = await readFile(new URL('./zhihu-web-bridge.user.js', import.meta.url), 'utf8');
 const engine = await readFile(new URL('../../shared-domain/src/wasmJsMain/kotlin/com/github/zly2006/zhihu/account/WebBridgeEngine.wasmJs.kt', import.meta.url), 'utf8');
 const pageAdapter = engine.match(/"""(\(op, id, query, done\) => \{[\s\S]*?)"""/u)[1];
+const businessEngine = await readFile(new URL('../../shared-domain/src/wasmJsMain/kotlin/com/github/zly2006/zhihu/account/WebBusinessBridge.kt', import.meta.url), 'utf8');
+const businessAdapter = businessEngine.match(/"""(\(op, owner, id, query, body, bytes, done\) => \{[\s\S]*?)"""/u)[1];
 const openAdapter = engine.match(/"""(\(\) => \{[^]*?window\.dispatchEvent\(new Event\('zhihu\+\+\/verification\/open\/1'[^]*?)"""/u)[1];
 const local = 'http://127.0.0.1:8080';
 const pages = 'https://zly2006.github.io/zhihu-plus-plus/';
@@ -53,7 +55,7 @@ function fixture({href = pages, confirm = true, cookies, clock = Date, top = tru
     const context = {window, URL, navigator, Event, location: new URL(href), Date: clock,
         setTimeout: (fn, delay) => setTimeout(fn, delay).unref(), clearTimeout};
     runInNewContext(userscript, {
-        ...context, URLSearchParams, document: {addEventListener() {}}, GM_cookie: cookies, crypto: globalThis.crypto, atob, btoa,
+        ...context, URLSearchParams, TextEncoder, Uint8Array, Int32Array, ArrayBuffer, DataView, Blob, document: {addEventListener() {}}, GM_cookie: cookies, crypto: globalThis.crypto, atob, btoa,
         GM_info: {scriptHandler: 'Tampermonkey', version: '5.4'},
         GM_registerMenuCommand: (_label, fn) => menus.push(fn) - 1,
         GM_xmlhttpRequest(details) {
@@ -65,6 +67,7 @@ function fixture({href = pages, confirm = true, cookies, clock = Date, top = tru
         },
     });
     const start = runInNewContext('(' + pageAdapter + ')', {...context, MessageChannel});
+    const startBusiness = runInNewContext('(' + businessAdapter + ')', {...context, MessageChannel});
     return {
         calls, menus, prompts, alerts, openVerification: runInNewContext('(' + openAdapter + ')', context),
         navigate(href) { context.location.href = new URL(href, context.location.href).href; },
@@ -73,6 +76,11 @@ function fixture({href = pages, confirm = true, cookies, clock = Date, top = tru
         callAt(index, pending) {
             return calls[index] ?? Promise.race([new Promise(resolve => waiters.set(index, resolve)),
                 pending.result.then(({kind}) => assert.fail('Expected another request before ' + kind))]);
+        },
+        business(op, resource = '', body = '', query = '', bytes = null, owner = 'account-A') {
+            const {promise, resolve} = Promise.withResolvers();
+            const handle = startBusiness(op, owner, resource, query, body, bytes, (kind, status, response) => resolve({kind, status, body: response}));
+            return {result: promise, cancel: () => handle.abort()};
         },
         call(op = 'profile', query = '', resource = '') {
             const {promise, resolve} = Promise.withResolvers();
@@ -117,11 +125,141 @@ async function startHistory(h, op, query) {
     return pending;
 }
 
+function syntheticBusinessCookies() {
+    return {
+        list({url}, callback) { callback(['z_c0', 'd_c0', '_xsrf'].map(name => ({name, value: 'fixture-' + name, path: '/', domain: new URL(url).hostname, hostOnly: true, httpOnly: name === 'z_c0'}))); },
+        set(_details, callback) { callback(); },
+        delete(_details, callback) { callback(); },
+    };
+}
+
+async function grantBusiness(h, operation) {
+    const index = h.calls.length;
+    const grant = h.call(operation);
+    const proof = await h.callAt(index, grant);
+    assert.equal(proof.details.url, me);
+    proof.load(profileA);
+    assert.equal((await grant.result).body, '{"authorized":true}');
+}
+
+async function proveBusiness(h, pending, index) {
+    const website = await h.callAt(index, pending);
+    assert.equal(website.details.url, me);
+    assert.equal(website.details.anonymous, true);
+    assert.match(website.details.headers.Cookie, /z_c0=fixture-z_c0/u);
+    website.load(profileA);
+    const api = await h.callAt(index + 1, pending);
+    assert.equal(api.details.url, apiSelf);
+    assert.equal(api.details.anonymous, true);
+    api.load(profileA);
+    return h.callAt(index + 2, pending);
+}
+
+test('business writes require their own grant and never accept URL or header forwarding', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h);
+    assert.equal((await h.business('vote', 'answers/42', '{"type":"up"}').result).kind, 'denied');
+    await grantBusiness(h, 'authorizeInteractions');
+    for (const [op, id, body] of [
+        ['request', 'https://example.invalid', '{}'], ['vote', 'answers/42', '{"type":"up","headers":{"Cookie":"synthetic"}}'],
+        ['commentDelete', '../42', ''], ['collectionCreate', '', '{"title":"x","description":"y","is_public":true,"url":"https://example.invalid"}'],
+    ]) {
+        const count = h.calls.length;
+        assert.equal((await h.business(op, id, body).result).kind, 'denied');
+        assert.equal(h.calls.length, count);
+    }
+    const index = h.calls.length, pending = h.business('vote', 'answers/42', '{"type":"up"}');
+    const write = await proveBusiness(h, pending, index);
+    assert.equal(write.details.url, 'https://www.zhihu.com/api/v4/answers/42/voters');
+    assert.equal(write.details.method, 'POST');
+    assert.equal(write.details.data, '{"type":"up"}');
+    assert.equal(write.details.anonymous, true);
+    assert.equal(write.details.headers['x-xsrftoken'], 'fixture-_xsrf');
+    assert.match(write.details.headers['x-zse-96'], /^2[.]0_/u);
+    write.load('{"voteup_count":3}');
+    assert.deepEqual(await pending.result, {kind: 'http', status: 200, body: '{"voteup_count":3}'});
+});
+
+test('business ownership mismatch stops before writes and revoke cancels pending replies', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizeInteractions');
+    const index = h.calls.length, pending = h.business('vote', 'answers/42', '{"type":"up"}');
+    (await h.callAt(index, pending)).load('{"id":"account-B","name":"B"}');
+    assert.equal((await pending.result).kind, 'denied');
+    assert.equal(h.calls.length, index + 1);
+    const nextIndex = h.calls.length, next = h.business('vote', 'answers/42', '{"type":"up"}');
+    const write = await proveBusiness(h, next, nextIndex);
+    h.menus[4]();
+    write.load('{"voteup_count":5}');
+    assert.equal((await next.result).kind, 'uncertain');
+});
+
+test('revoking a checking business grant prevents its late profile response from restoring permission', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h);
+    const index = h.calls.length, pending = h.call('authorizeCreation');
+    const proof = await h.callAt(index, pending);
+    h.menus[4]();
+    proof.load(profileA);
+    assert.equal((await pending.result).kind, 'denied');
+    const count = h.calls.length;
+    assert.equal((await h.business('articleCreate', '', 'title=x&content=y&copyright=public').result).kind, 'denied');
+    assert.equal(h.calls.length, count);
+});
+
+test('business response and upload errors never expose authentication fields', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizePrivate');
+    for (const key of ['token', 'security_token', 'access_token', 'session', 'session_id', 'headers', 'response_headers']) {
+        const index = h.calls.length, pending = h.business('messagesRead', '', '', 'limit=20');
+        const read = await proveBusiness(h, pending, index);
+        read.load(JSON.stringify({error: {nested: {[key]: 'synthetic'}}}), 400);
+        assert.equal((await pending.result).kind, 'denied', key);
+    }
+});
+
+test('a sent non-idempotent create that loses its response is uncertain, not safe to retry', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizeCreation');
+    const index = h.calls.length, pending = h.business('articleCreate', '', 'title=x&content=y&copyright=public');
+    const write = await proveBusiness(h, pending, index);
+    assert.equal(write.details.method, 'POST');
+    write.details.onerror();
+    assert.equal((await pending.result).kind, 'uncertain');
+    assert.equal(h.calls.length, index + 3, 'the bridge does not retry a write');
+});
+
+test('a failed media upload cannot disclose its temporary credentials', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizeCreation');
+    const index = h.calls.length, pending = h.business('uploadVoice', '', '{"mime":"audio/mp4","durationMs":100}', '', new ArrayBuffer(16));
+    const upload = await proveBusiness(h, pending, index);
+    assert.equal(upload.details.url, 'https://lens.zhihu.com/api/v4/videos');
+    assert.equal(upload.details.headers['X-Upload-Conent-Type'], 'audio/mp4');
+    upload.load('{"error":{"access_key":"synthetic","security_token":"synthetic"}}', 400);
+    assert.equal((await pending.result).kind, 'uncertain');
+});
+
+test('notification reads use the mobile contract without marking notifications read', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizePrivate');
+    const index = h.calls.length, pending = h.business('notificationTimeline', 'invite', '', 'limit=20&invite_with_time_slice=1');
+    const read = await proveBusiness(h, pending, index);
+    assert.equal(read.details.url, 'https://api.zhihu.com/notifications/v3/timeline/entry/invite?limit=20&invite_with_time_slice=1');
+    assert.equal(read.details.method, 'GET');
+    assert.equal(read.details.headers['x-api-version'], '3.1.8');
+    read.load('{"data":[],"paging":{"is_end":true,"next":""}}');
+    assert.equal((await pending.result).kind, 'http');
+    assert.equal(h.calls.filter(call => call.details.method !== 'GET').length, 0);
+});
+
+test('upload byte budgets and scopes are checked before any request', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizeCreation');
+    for (const bytes of [null, new ArrayBuffer(0), new ArrayBuffer(32 * 1024 * 1024 + 1)]) {
+        const count = h.calls.length;
+        assert.equal((await h.business('uploadVoice', '', '{"mime":"audio/mp4","durationMs":100}', '', bytes).result).kind, 'denied');
+        assert.equal(h.calls.length, count);
+    }
+});
+
 test('only exact top-level entries are trusted, including during consent and pending replies', async () => {
     for (const href of [local, local + '/index.html', pages, pages + 'index.html',
         local + '/?entry=local#/settings', pages + '?entry=pages#/answer/42']) {
         const h = fixture({href}), page = new URL(href);
-        assert.equal(h.menus.length, 4, href);
+        assert.equal(h.menus.length, 9, href);
         assert.equal((await h.call().result).kind, 'denied', href);
         assert.equal(h.calls.length, 0);
         await verifyProfile(h, true);

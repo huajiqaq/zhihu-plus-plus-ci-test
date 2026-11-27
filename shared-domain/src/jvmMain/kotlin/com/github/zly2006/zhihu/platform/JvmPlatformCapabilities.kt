@@ -25,6 +25,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationEventHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
+import com.github.zly2006.zhihu.desktop.DesktopFileShareBridge
 import com.github.zly2006.zhihu.desktop.copyDesktopPlainText
 import com.github.zly2006.zhihu.desktop.desktopZhihuDataDir
 import com.github.zly2006.zhihu.desktop.desktopZhihuDataFile
@@ -33,11 +34,13 @@ import com.github.zly2006.zhihu.desktop.saveImageToDownloads
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.viewmodel.filter.FilterableContent
 import com.github.zly2006.zhihu.viewmodel.filter.KeywordSemanticMatcher
+import java.awt.KeyboardFocusManager
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Properties
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 
@@ -163,6 +166,7 @@ actual fun rememberImageSaver(): ImageSaver {
                     }.onSuccess { file ->
                         userMessages.showShortMessage(DomainStrings.imageSavedTo(file.absolutePath))
                     }.onFailure { error ->
+                        if (error is CancellationException) throw error
                         userMessages.showShortMessage(DomainStrings.imageSaveFailed(error.message.orEmpty()))
                     }
                 }
@@ -173,15 +177,28 @@ actual fun rememberImageSaver(): ImageSaver {
 
 @Composable
 actual fun rememberImageSharer(): ImageSharer {
+    val scope = rememberCoroutineScope()
     val userMessages = rememberUserMessageSink()
-    return remember(userMessages) {
+    val store = rememberZhihuAccountStore()
+    return remember(scope, userMessages, store) {
         object : ImageSharer {
             override fun invoke(url: String) {
-                runCatching {
-                    copyDesktopPlainText(url)
-                    userMessages.showShortMessage(DomainStrings.imageLinkCopied)
-                }.onFailure { error ->
-                    userMessages.showShortMessage(DomainStrings.imageShareFailed(error.message.orEmpty()))
+                val activeWindow = KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow
+                val window = generateSequence(activeWindow) { it.owner }.lastOrNull()
+                if (window == null) {
+                    userMessages.showShortMessage(DomainStrings.imageShareFailed(DomainStrings.desktopFileShareUnsupported))
+                    return
+                }
+                scope.launch {
+                    try {
+                        DesktopFileShareBridge.shareImage(store, url, window)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        userMessages.showShortMessage(DomainStrings.imageShareFailed(error.message.orEmpty()))
+                    } catch (_: LinkageError) {
+                        userMessages.showShortMessage(DomainStrings.imageShareFailed(DomainStrings.desktopFileShareUnavailable))
+                    }
                 }
             }
         }
@@ -233,7 +250,7 @@ actual val isJvm: Boolean = true
 
 actual val isNative: Boolean = false
 
-actual val isAigcVoteSupported: Boolean = false
+actual val isAigcVoteSupported: Boolean = true
 
 actual val isBlocklistNlpSupported: Boolean = false
 
@@ -245,4 +262,6 @@ actual val isArticleImageExportSupported: Boolean = true
 
 actual val isPageTurnSupported: Boolean = true
 
-actual val isAnswerSwipeSupported: Boolean = false
+actual val isAnswerSwipeSupported: Boolean = true
+
+actual val defaultAnswerSwitchMode: String = "off"

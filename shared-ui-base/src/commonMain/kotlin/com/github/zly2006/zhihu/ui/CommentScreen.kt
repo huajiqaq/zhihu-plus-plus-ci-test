@@ -437,16 +437,19 @@ fun CommentScreen(
         coroutineScope = coroutineScope,
     )
 
-    val voice = rememberCommentVoiceState(
-        resolvedContent = resolvedContent,
-        isSendingState = isSendingState,
-        paginationEnvironment = paginationEnvironment,
-        coroutineScope = coroutineScope,
-        userMessages = userMessages,
-        onPickerLaunched = onPickerLaunched,
-    )
+    val voice = key(resolvedContent, commentClient) {
+        rememberCommentVoiceState(
+            resolvedContent = resolvedContent,
+            accountClient = commentClient,
+            isSendingState = isSendingState,
+            isCurrentAccount = { commentAccount.client === commentClient },
+            coroutineScope = coroutineScope,
+            userMessages = userMessages,
+            onPickerLaunched = onPickerLaunched,
+        )
+    }
     var showCommentTools by remember { mutableStateOf(false) }
-    val commentToolsRequired = voice.recorder.isRecording ||
+    val commentToolsRequired = voice.recorder.isRecording || voice.recorder.isBusy ||
         voice.recordedVoice != null ||
         voice.voiceUploadError != null ||
         voice.isUploadingVoice ||
@@ -514,7 +517,7 @@ fun CommentScreen(
             voice.isUploadingVoice ||
             isUploadingImage ||
             stickerPanel.isUploadingSticker ||
-            voice.recorder.isRecording
+            voice.recorder.isRecording || voice.recorder.isBusy
         ) {
             return
         }
@@ -737,7 +740,7 @@ fun CommentScreen(
                                 onShowEmojiPickerChange = { showEmojiPicker = it },
                                 onInputFocusChange = { isCommentInputFocused = it },
                                 isSending = isSending,
-                                sendEnabled = !isSending && !isUploadingImage && !stickerPanel.isUploadingSticker && !voice.isUploadingVoice && !voice.recorder.isRecording && (commentFieldState.text.isNotBlank() || pendingImages.isNotEmpty() || pendingStickers.isNotEmpty() || voice.uploadedVoiceId != null),
+                                sendEnabled = !isSending && !isUploadingImage && !stickerPanel.isUploadingSticker && !voice.isUploadingVoice && !voice.recorder.isRecording && !voice.recorder.isBusy && (commentFieldState.text.isNotBlank() || pendingImages.isNotEmpty() || pendingStickers.isNotEmpty() || voice.uploadedVoiceId != null),
                                 onSend = {
                                     submitComment {
                                         focusManager.clearFocus(force = true)

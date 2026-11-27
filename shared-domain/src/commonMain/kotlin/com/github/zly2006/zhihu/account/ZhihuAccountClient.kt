@@ -43,6 +43,7 @@ import com.github.zly2006.zhihu.util.ZhihuFetchSignature
 import com.github.zly2006.zhihu.util.isZhihuLoginRiskControl
 import com.github.zly2006.zhihu.util.raiseForStatus
 import com.github.zly2006.zhihu.util.signZhihuFetchRequest
+import com.github.zly2006.zhihu.viewmodel.AccountAigcVoteEnvironment
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
@@ -78,6 +79,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,7 +101,10 @@ enum class ZhihuRequestProfile { Web, Mobile }
 
 enum class BrowserSessionStatus { Unchecked, MissingBridge, Guest, Authenticated, Expired, Denied, Unavailable }
 
-internal interface BrowserAccountEngine : HttpClientEngine
+internal interface BrowserAccountEngine : HttpClientEngine {
+    suspend fun sendMessage(owner: ZhihuAccountClient, receiverId: String, content: String): String =
+        throw BrowserBridgeException(BrowserSessionStatus.Denied)
+}
 
 internal class BrowserBridgeException(
     val status: BrowserSessionStatus,
@@ -113,6 +118,12 @@ internal class BrowserBridgeException(
             else -> DomainStrings.bridgeUnavailable
         }
     })
+
+/** 请求已交给浏览器网络层，但没有可确认的业务结果；调用方必须先核对，不能自动重发。 */
+class BrowserMutationUncertain : IllegalStateException("请求可能已生效，但未收到可确认的结果。请先在知乎核对；不会自动重发。")
+
+/** 业务桥在提交写入之前拒绝请求；区别于可能已生效的未知结果。 */
+class BrowserBusinessRequestRejected(message: String) : IllegalStateException(message)
 
 internal class BrowserVerificationRequired : DisplayFailure({ AccountStrings.verificationRequiredTitle })
 
@@ -184,6 +195,12 @@ class ZhihuAccountClient internal constructor(
     val isCurrent: Boolean
         get() = !closed.value && accountState.value.activeAccountId == accountId
     private val credentialRefresher = accountStore.credentialRefresherFor(accountId)
+    private val aigcVoteEnvironmentDelegate = lazy { AccountAigcVoteEnvironment(this) }
+    internal val aigcVoteEnvironment: AccountAigcVoteEnvironment
+        get() = sessionLock.withLock {
+            check(isCurrent) { "账号客户端已失效" }
+            aigcVoteEnvironmentDelegate.value
+        }
 
     suspend fun refreshCredentials(force: Boolean = false): Boolean = !accountStore.usesBrowserSession &&
         accountStore.commentIdentities.withOriginal(accountId) {
@@ -654,6 +671,27 @@ class ZhihuAccountClient internal constructor(
 
     fun mobileHomeFeedHttpClient(useCookies: Boolean = true): HttpClient = httpClient(ZhihuRequestProfile.Mobile, useCookies)
 
+    /** 浏览器私信只交结构化业务值；加密、签名和凭据归具名请求桥。 */
+    suspend fun sendBrowserMessage(receiverId: String, content: String): String {
+        check(isCurrent) { "账号客户端已失效" }
+        val bridge = accountStore.engine as? BrowserAccountEngine ?: error("当前账号不是浏览器会话")
+        return bridge.sendMessage(this, receiverId, content)
+    }
+
+    /** 导出等跨多个请求的操作属于当前 client；切号关闭时取消整条流水线。 */
+    internal suspend fun <T> withCurrentOwnerOperation(block: suspend () -> T): T = coroutineScope {
+        val operation = currentCoroutineContext().job
+        sessionLock.withLock {
+            if (!isCurrent) throw CancellationException(DomainStrings.accountChangedReopen)
+            activeRequests += operation
+        }
+        try {
+            coroutineScope { block() }
+        } finally {
+            sessionLock.withLock { activeRequests -= operation }
+        }
+    }
+
     /** POST 前捕获本机会话的标读观察者；仅服务端确认成功后调用返回的单次回调。 */
     fun beginNotificationReadAll(entryName: String): () -> Unit = accountStore.beginNotificationReadAll(this, entryName)
 
@@ -786,6 +824,7 @@ class ZhihuAccountClient internal constructor(
         activeRequests.toList().forEach { it.cancel(CancellationException("请求期间账号已切换")) }
         activeRequests.clear()
         anonymousCookies.clear()
+        if (aigcVoteEnvironmentDelegate.isInitialized()) aigcVoteEnvironmentDelegate.value.close()
         if (accountStore.usesBrowserSession) {
             client.coroutineContext.job.cancel()
             if (guestClient.isInitialized()) {

@@ -19,28 +19,22 @@ package com.github.zly2006.zhihu.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.uikit.LocalUIViewController
+import androidx.compose.runtime.rememberCoroutineScope
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.navigation.NavDestination
+import com.github.zly2006.zhihu.platform.LocalNativeFileDelivery
 import com.github.zly2006.zhihu.platform.rememberPlainTextClipboard
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.useContents
-import platform.CoreGraphics.CGRectMake
-import platform.Foundation.NSOperationQueue
-import platform.UIKit.UIActivityViewController
-import platform.UIKit.UIApplication
-import platform.UIKit.UIApplicationState.UIApplicationStateActive
-import platform.UIKit.endEditing
-import platform.UIKit.popoverPresentationController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
-@OptIn(ExperimentalForeignApi::class)
 actual fun rememberShareActionExecutor(): ShareActionExecutor {
-    val host = LocalUIViewController.current
+    val scope = rememberCoroutineScope()
+    val delivery = LocalNativeFileDelivery.current
     val copyPlainText = rememberPlainTextClipboard()
     val messages = rememberUserMessageSink()
-    return remember(host, copyPlainText, messages) {
+    return remember(scope, delivery, copyPlainText, messages) {
         object : ShareActionExecutor {
             override fun invoke(action: ShareAction, content: NavDestination, shareText: String) {
                 if (action == ShareAction.CopyLink) {
@@ -48,32 +42,18 @@ actual fun rememberShareActionExecutor(): ShareActionExecutor {
                     messages.showMessage(WidgetsStrings.linkCopied)
                     return
                 }
-                NSOperationQueue.mainQueue.addOperationWithBlock {
-                    if (
-                        UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
-                        host.view.window == null ||
-                        host.isBeingDismissed() ||
-                        host.isBeingPresented() ||
-                        host.presentedViewController != null
-                    ) {
-                        messages.showShortMessage(WidgetsStrings.systemShareUnavailable)
-                        return@addOperationWithBlock
+                if (delivery == null) {
+                    messages.showShortMessage(WidgetsStrings.systemShareUnavailable)
+                    return
+                }
+                scope.launch {
+                    try {
+                        delivery.shareText(shareText, getShareTitle(content))
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        messages.showShortMessage(WidgetsStrings.systemShareFailed)
                     }
-                    host.view.endEditing(true)
-                    val controller = UIActivityViewController(activityItems = listOf(shareText), applicationActivities = null)
-                    if (action == ShareAction.DirectShare) controller.title = getShareTitle(content)
-                    /** iPad 的分享面板必须锚定当前窗口，不能依赖全局 keyWindow。 */
-                    controller.popoverPresentationController?.let { popover ->
-                        popover.sourceView = host.view
-                        popover.sourceRect = host.view.bounds.useContents {
-                            CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 1.0, 1.0)
-                        }
-                        popover.permittedArrowDirections = 0uL
-                    }
-                    controller.completionWithItemsHandler = { _, _, _, error ->
-                        if (error != null) messages.showShortMessage(WidgetsStrings.systemShareFailed)
-                    }
-                    host.presentViewController(controller, animated = true, completion = null)
                 }
             }
         }

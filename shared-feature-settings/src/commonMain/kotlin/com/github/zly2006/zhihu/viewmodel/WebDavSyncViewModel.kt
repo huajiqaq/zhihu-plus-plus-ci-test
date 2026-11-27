@@ -142,10 +142,11 @@ class WebDavSyncViewModel(
     private val notificationSettings: NotificationSettingsStore,
     // WebDAV 的连接与认证独立于知乎账户。
     private val client: HttpClient,
+    private val persistConnectionConfig: Boolean = true,
 ) : ViewModel() {
-    val url = TextFieldState(settings.getString(WEBDAV_URL_KEY, ""))
-    val username = TextFieldState(settings.getString(WEBDAV_USERNAME_KEY, ""))
-    val password = TextFieldState(settings.getString(WEBDAV_PASSWORD_KEY, ""))
+    val url = TextFieldState(if (persistConnectionConfig) settings.getString(WEBDAV_URL_KEY, "") else "")
+    val username = TextFieldState(if (persistConnectionConfig) settings.getString(WEBDAV_USERNAME_KEY, "") else "")
+    val password = TextFieldState(if (persistConnectionConfig) settings.getString(WEBDAV_PASSWORD_KEY, "") else "")
 
     internal fun normalizeAddress(raw: String = url.text.toString()) {
         val parsed = parseWebDavAddress(raw)
@@ -185,6 +186,7 @@ class WebDavSyncViewModel(
 
     fun saveConfig() {
         normalizeAddress()
+        if (!persistConnectionConfig) return
         settings.putString(WEBDAV_URL_KEY, url.text.toString())
         settings.putString(WEBDAV_USERNAME_KEY, username.text.toString())
         settings.putString(WEBDAV_PASSWORD_KEY, password.text.toString())

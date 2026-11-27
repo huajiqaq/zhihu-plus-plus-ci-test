@@ -58,10 +58,11 @@ fun JvmSystemNotificationHost(
                     wakeWindow == null -> UnavailableJvmNotifications { NotificationsStrings.jvmWindowMissing }
                     os.startsWith("Linux", ignoreCase = true) -> runCatching { LinuxSystemNotifications.connect() }
                         .getOrElse { UnavailableJvmNotifications { NotificationsStrings.jvmLinuxUnavailable } }
-                    os.startsWith("Windows", ignoreCase = true) -> runCatching { WindowsSystemNotifications.connect() }
-                        .getOrElse {
-                            UnavailableJvmNotifications { NotificationsStrings.jvmWindowsUnavailable }
-                        }
+                    os.startsWith("Windows", ignoreCase = true) -> runCatching {
+                        if (WindowsNotificationBridge.available()) WindowsSystemNotifications.connect() else PortableSystemNotifications.connect()
+                    }.getOrElse { UnavailableJvmNotifications { NotificationsStrings.jvmWindowsUnavailable } }
+                    os.startsWith("Mac", ignoreCase = true) -> runCatching { PortableSystemNotifications.connect() }
+                        .getOrElse { UnavailableJvmNotifications { NotificationsStrings.appleUnavailable } }
                     else -> UnavailableJvmNotifications { NotificationsStrings.jvmUnsupported }
                 }
             }

@@ -50,6 +50,10 @@ tiqianMath = "0.1.0-SNAPSHOT"
 tiqianMarkdown = "0.1.0-SNAPSHOT"
 openjfx = "21.0.13.1"
 dbusJava = "5.2.2"
+javacv = "1.5.14"
+javacpp = "1.5.14"
+ffmpeg = "8.1.2-1.5.14"
+ffmpegWasm = "0.12.10"
 
 [libraries]
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashScreen" }
@@ -143,6 +147,9 @@ openjfx-controls = { group = "org.openjfx", name = "javafx-controls", version.re
 openjfx-web = { group = "org.openjfx", name = "javafx-web", version.ref = "openjfx" }
 openjfx-swing = { group = "org.openjfx", name = "javafx-swing", version.ref = "openjfx" }
 openjfx-media = { group = "org.openjfx", name = "javafx-media", version.ref = "openjfx" }
+javacv = { group = "org.bytedeco", name = "javacv", version.ref = "javacv" }
+javacpp = { group = "org.bytedeco", name = "javacpp", version.ref = "javacpp" }
+ffmpeg = { group = "org.bytedeco", name = "ffmpeg", version.ref = "ffmpeg" }
 
 [bundles]
 javafx = ["openjfx-base", "openjfx-graphics", "openjfx-controls", "openjfx-web", "openjfx-swing", "openjfx-media"]

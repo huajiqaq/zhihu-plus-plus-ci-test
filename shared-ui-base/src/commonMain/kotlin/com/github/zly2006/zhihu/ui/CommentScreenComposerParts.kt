@@ -115,9 +115,15 @@ internal fun CommentScreenTools(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (voiceRecorder.isSupported) {
-            if (voiceRecorder.isRecording) {
+            if (voiceRecorder.isBusy) {
+                AppSpinner(size = AppDimens.IconSizeCompact)
+                AppIconButton(onClick = voiceRecorder::cancel, modifier = Modifier.size(AppDimens.TouchTarget)) {
+                    AppIcon(Icons.Default.Close, contentDescription = CommentsStrings.removeVoice)
+                }
+            } else if (voiceRecorder.isRecording) {
                 AppIconButton(
                     onClick = { stopVoiceRecording() },
+                    enabled = !voiceRecorder.isBusy,
                     modifier = Modifier
                         .size(AppDimens.TouchTarget)
                         .testTag(COMMENT_VOICE_RECORD_BUTTON_TAG),
@@ -128,6 +134,9 @@ internal fun CommentScreenTools(
                         tint = MaterialTheme.colorScheme.error,
                     )
                 }
+                AppIconButton(onClick = voiceRecorder::cancel, modifier = Modifier.size(AppDimens.TouchTarget)) {
+                    AppIcon(Icons.Default.Close, contentDescription = CommentsStrings.removeVoice)
+                }
                 Text(
                     text = CommentsStrings.recordingSeconds((recordingElapsedMs / 1000).coerceAtLeast(0).toInt()),
                     style = MaterialTheme.typography.labelMedium,
@@ -136,7 +145,7 @@ internal fun CommentScreenTools(
             } else {
                 AppButton(
                     onClick = { requestVoicePermission() },
-                    enabled = !isSending && !isUploadingImage && !isUploadingVoice,
+                    enabled = !isSending && !isUploadingImage && !isUploadingVoice && !voiceRecorder.isBusy,
                     modifier = Modifier
                         .heightIn(min = AppDimens.TouchTarget)
                         .testTag(COMMENT_VOICE_BUTTON_TAG),

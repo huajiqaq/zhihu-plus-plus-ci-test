@@ -19,12 +19,43 @@ package com.github.zly2006.zhihu.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import com.github.zly2006.zhihu.i18n.WidgetsStrings
+import com.github.zly2006.zhihu.navigation.NavDestination
+import com.github.zly2006.zhihu.platform.LocalNativeFileDelivery
 import com.github.zly2006.zhihu.platform.rememberPlainTextClipboard
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 actual fun rememberShareActionExecutor(): ShareActionExecutor {
+    val scope = rememberCoroutineScope()
+    val delivery = LocalNativeFileDelivery.current
     val copyPlainText = rememberPlainTextClipboard()
-    val userMessages = rememberUserMessageSink()
-    return remember(copyPlainText, userMessages) { clipboardShareActionExecutor(copyPlainText, userMessages) }
+    val messages = rememberUserMessageSink()
+    return remember(scope, delivery, copyPlainText, messages) {
+        object : ShareActionExecutor {
+            override fun invoke(action: ShareAction, content: NavDestination, shareText: String) {
+                if (action == ShareAction.CopyLink) {
+                    copyPlainText(WidgetsStrings.link, shareText)
+                    messages.showMessage(WidgetsStrings.linkCopied)
+                    return
+                }
+                if (delivery == null) {
+                    messages.showShortMessage(WidgetsStrings.systemShareUnavailable)
+                    return
+                }
+                scope.launch {
+                    try {
+                        delivery.shareText(shareText, getShareTitle(content))
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        messages.showShortMessage(WidgetsStrings.systemShareFailed)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -371,8 +371,7 @@
     <string name="release_notes">更新说明</string>
     <string name="full_changelog">查看完整更新日志</string>
     <string name="webdav_sync">WebDAV 同步</string>
-    <string name="browser_no_webdav">浏览器不支持 WebDAV 同步</string>
-    <string name="browser_webdav_privacy">不会保存服务器凭据或向 WebDAV 服务器上传数据。</string>
+    <string name="browser_webdav_description">使用浏览器直接连接 WebDAV，服务器需允许跨域请求（CORS）。仅支持 HTTPS（本机地址除外）；连接凭据仅在当前页面使用，不保存到浏览器。</string>
     <string name="status">状态</string>
     <string name="connection">连接</string>
     <string name="server">服务器</string>

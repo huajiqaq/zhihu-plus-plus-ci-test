@@ -29,6 +29,7 @@ import com.github.zly2006.zhihu.data.AigcVoteReadEvent
 import com.github.zly2006.zhihu.data.AigcVoteReadEventsRequest
 import com.github.zly2006.zhihu.data.AigcVoteReadEventsResponse
 import com.github.zly2006.zhihu.data.AigcVoteReadEvidence
+import com.github.zly2006.zhihu.data.ZhihuJson
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.navigation.ArticleType
@@ -41,13 +42,17 @@ import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlin.reflect.KMutableProperty0
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 internal class ArticleAigcController(
     private val article: Article,
@@ -123,7 +128,8 @@ internal class ArticleAigcController(
 
     fun isAigcFlagEvidenceReady(): Boolean = currentAigcReadEvidence().isEligibleForCredit()
 
-    fun loadAigcFlagStatus(environment: AigcVoteEnvironment) {
+    fun loadAigcFlagStatus(source: AigcVoteEnvironment) {
+        val environment = source.accountClient?.aigcVoteEnvironment ?: source
         aigcVoteAvailable = isAigcVoteSupported && environment.isAigcVoteEnabled()
         val voter = environment.aigcVoteVoter()
         aigcVoterName = voter?.name.orEmpty()
@@ -145,7 +151,8 @@ internal class ArticleAigcController(
                             parameter("voter_name", it.name)
                             it.urlToken?.takeIf(String::isNotBlank)?.let { token -> parameter("voter_url_token", token) }
                         }
-                    }.body<AigcVoteFlagStatusResponse>()
+                    }.requireAigcSuccess().body<AigcVoteFlagStatusResponse>()
+                if (environment.accountClient?.isCurrent == false) return@launch
                 aigcFlagged = response.myFlagged
                 aigcVoteCredit = response.credit
                 aigcVoteProgress = response.progress
@@ -165,7 +172,8 @@ internal class ArticleAigcController(
         }
     }
 
-    fun syncAigcReadEventIfEligible(environment: AigcVoteEnvironment) {
+    fun syncAigcReadEventIfEligible(source: AigcVoteEnvironment) {
+        val environment = source.accountClient?.aigcVoteEnvironment ?: source
         aigcVoteAvailable = isAigcVoteSupported && environment.isAigcVoteEnabled()
         if (!aigcVoteAvailable || aigcReadSyncStarted || content.isBlank()) return
         val client = environment.aigcVoteHttpClient()
@@ -190,7 +198,8 @@ internal class ArticleAigcController(
                     .post("${environment.aigcVoteBaseUrl().trimEnd('/')}/v1/read-events:batch") {
                         contentType(ContentType.Application.Json)
                         setBody(AigcVoteReadEventsRequest(environment.aigcVoteClientId(), listOf(event.toRequestEvent())))
-                    }.body<AigcVoteReadEventsResponse>()
+                    }.requireAigcSuccess().body<AigcVoteReadEventsResponse>()
+                if (environment.accountClient?.isCurrent == false) return@launch
                 aigcVoteCredit = response.credit
                 aigcVoteProgress = response.progress
                 aigcVoteCap = response.cap
@@ -205,7 +214,8 @@ internal class ArticleAigcController(
         }
     }
 
-    fun submitAigcFlag(environment: AigcVoteEnvironment) {
+    fun submitAigcFlag(source: AigcVoteEnvironment) {
+        val environment = source.accountClient?.aigcVoteEnvironment ?: source
         aigcVoteAvailable = isAigcVoteSupported && environment.isAigcVoteEnabled()
         if (!aigcVoteAvailable) {
             aigcVoteError = { DomainStrings.aigcNotConfigured }
@@ -267,7 +277,8 @@ internal class ArticleAigcController(
                                 evidence = submission.evidence.toFlagEvidence(),
                             ),
                         )
-                    }.body<AigcVoteFlagResponse>()
+                    }.requireAigcSuccess().body<AigcVoteFlagResponse>()
+                if (environment.accountClient?.isCurrent == false) return@launch
                 aigcFlagged = response.myFlagged
                 aigcVoteCredit = response.credit
                 aigcCreditBypassAvailable = response.creditBypassAvailable
@@ -311,4 +322,15 @@ internal class ArticleAigcController(
         ArticleType.Answer -> "answer"
         ArticleType.Article -> "article"
     }
+}
+
+@Serializable
+private data class AigcVoteServiceError(val error: String)
+
+/** 第三方服务失败不走知乎风控，保留 HTTP 状态及服务返回的业务原因。 */
+private suspend fun HttpResponse.requireAigcSuccess(): HttpResponse {
+    if (status.isSuccess()) return this
+    val responseBody = bodyAsText()
+    val detail = runCatching { ZhihuJson.json.decodeFromString<AigcVoteServiceError>(responseBody).error }.getOrNull()
+    throw IllegalStateException("HTTP ${status.value} ${status.description}" + detail?.let { ": $it" }.orEmpty())
 }

@@ -50,6 +50,7 @@ import com.github.zly2006.zhihu.navigation.rememberAppNavHost
 import com.github.zly2006.zhihu.notification.AppleSystemNotificationHost
 import com.github.zly2006.zhihu.platform.rememberExternalUrlOpener
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
+import com.github.zly2006.zhihu.reading.ReadingPlayerHost
 import com.github.zly2006.zhihu.ui.components.LocalPageTurnDispatcher
 import com.github.zly2006.zhihu.ui.components.PageTurnDispatcher
 import com.github.zly2006.zhihu.ui.components.PageTurnFab
@@ -64,6 +65,14 @@ import kotlinx.coroutines.withContext
 fun MacosZhihuMain(
     onNotificationOpen: () -> Unit = {},
     windowChrome: MacosWindowChromeHost? = null,
+) {
+    ReadingPlayerHost { MacosMainContent(onNotificationOpen, windowChrome) }
+}
+
+@Composable
+private fun MacosMainContent(
+    onNotificationOpen: () -> Unit,
+    windowChrome: MacosWindowChromeHost?,
 ) {
     val navHost = rememberAppNavHost(MainTabs)
     val pageTurnDispatcher = remember { PageTurnDispatcher() }

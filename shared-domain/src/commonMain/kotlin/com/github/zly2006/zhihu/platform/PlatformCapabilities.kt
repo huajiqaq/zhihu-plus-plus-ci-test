@@ -51,6 +51,9 @@ expect val isPageTurnSupported: Boolean
 
 expect val isAnswerSwipeSupported: Boolean
 
+/** 开放桌面手势能力不改变此前默认关闭的阅读行为。 */
+expect val defaultAnswerSwitchMode: String
+
 enum class UserMessageDuration {
     Short,
     Long,

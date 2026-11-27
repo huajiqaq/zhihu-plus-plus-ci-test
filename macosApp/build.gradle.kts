@@ -117,6 +117,10 @@ listOf("Debug", "Release").forEach { buildType ->
             from(rootProject.file("app/build/generated/aboutLibraries/liteDebug/res/raw/aboutlibraries.json")) {
                 into("Contents/Resources")
             }
+            from(rootProject.file("shared-domain/src/commonMain/resources")) {
+                include("article_export_template.html", "footnotes.js")
+                into("Contents/Resources/export")
+            }
             from(sharedMacosResources) {
                 into("Contents/Resources/compose-resources")
             }
@@ -134,6 +138,8 @@ listOf("Debug", "Release").forEach { buildType ->
                     "Contents/Resources/en.lproj/InfoPlist.strings",
                     "Contents/Resources/zh-Hans.lproj/InfoPlist.strings",
                     "Contents/Resources/misc/emoji_mapping.json",
+                    "Contents/Resources/export/article_export_template.html",
+                    "Contents/Resources/export/footnotes.js",
                 ),
             )
         }

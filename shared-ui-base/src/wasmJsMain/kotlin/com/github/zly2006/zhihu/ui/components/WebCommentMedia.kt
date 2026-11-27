@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.DialogProperties
 import com.github.zly2006.zhihu.i18n.CommentsStrings
 import com.github.zly2006.zhihu.navigation.isWebPageUrl
+import com.github.zly2006.zhihu.platform.AudioActivityCoordinator
+import com.github.zly2006.zhihu.platform.AudioActivityLease
 import com.github.zly2006.zhihu.platform.UserMessageSink
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
 import org.w3c.dom.Audio
@@ -46,6 +48,7 @@ private class WebVoicePlayer(
     private val messages: UserMessageSink,
 ) : VoiceCommentPlayer {
     private var audio: Audio? = null
+    private var audioLease: AudioActivityLease? = null
     override val isSupported: Boolean = true
     override var playingUrl by mutableStateOf<String?>(null)
         private set
@@ -54,8 +57,13 @@ private class WebVoicePlayer(
         val wasPlaying = playingUrl == url
         stop()
         if (wasPlaying) return
-        if (!isWebPageUrl(url)) {
+        if (!isWebPageUrl(url) && url !in recordedWebVoiceUrls) {
             messages.showShortMessage(CommentsStrings.invalidVoiceUrl)
+            return
+        }
+        audioLease = AudioActivityCoordinator.acquirePlayback(onInterrupted = { stop() })
+        if (audioLease == null) {
+            messages.showShortMessage(CommentsStrings.voicePlaybackFailed)
             return
         }
         val player = Audio(url)
@@ -88,5 +96,7 @@ private class WebVoicePlayer(
         }
         audio = null
         playingUrl = null
+        audioLease?.close()
+        audioLease = null
     }
 }

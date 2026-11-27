@@ -29,13 +29,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.zly2006.zhihu.account.LocalZhihuAccountStore
 import com.github.zly2006.zhihu.account.ZhihuAccountClient
 import com.github.zly2006.zhihu.account.createWebAccountStore
+import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.i18n.AppStrings
 import com.github.zly2006.zhihu.i18n.WidgetsStrings
 import com.github.zly2006.zhihu.navigation.MainTabs
 import com.github.zly2006.zhihu.navigation.rememberAppNavHost
+import com.github.zly2006.zhihu.notification.WebSystemNotificationHost
 import com.github.zly2006.zhihu.platform.applySavedAppLanguage
 import com.github.zly2006.zhihu.platform.rememberExternalUrlOpener
 import com.github.zly2006.zhihu.platform.rememberUserMessageSink
+import com.github.zly2006.zhihu.reading.ReadingPlayerHost
 import com.github.zly2006.zhihu.theme.ZhihuTheme
 import com.github.zly2006.zhihu.ui.components.AppDialog
 import com.github.zly2006.zhihu.ui.components.AppStartupSplash
@@ -70,7 +73,9 @@ fun WebZhihuMain() {
                         val pageTurnDispatcher = remember { PageTurnDispatcher() }
                         CompositionLocalProvider(LocalPageTurnDispatcher provides pageTurnDispatcher) {
                             Box(Modifier.fillMaxSize()) {
-                                WebMainContent(client)
+                                ReadingPlayerHost {
+                                    WebMainContent(client)
+                                }
                                 PageTurnFab(dispatcher = pageTurnDispatcher)
                             }
                         }
@@ -95,18 +100,20 @@ private fun WebMainContent(client: ZhihuAccountClient) {
             openVideo = { video, _, _ -> openUrl("https://www.zhihu.com/video/${video.id}") },
         )
     }
-    WebBrowserNavigation(main, tabsState, onUnsupported = { messages.showShortMessage(AppStrings.unsupportedLink) }) {
-        ZhihuMain(
-            navHost = main,
-            tabsState = tabsState,
-            navigate = { coordinator.navigate(it) },
-            navigateContent = { destination, target -> coordinator.navigate(destination, target) },
-            openWebPage = openUrl::invoke,
-            enableLandscapeListDetail = true,
-            articleContent = { article ->
-                val model: ArticleViewModel = viewModel { ArticleViewModel(article, client.httpClient(), messages) }
-                ArticleScreen(article, model)
-            },
-        )
+    WebSystemNotificationHost(rememberZhihuAccountStore(), { coordinator.navigate(it) }) {
+        WebBrowserNavigation(main, tabsState, onUnsupported = { messages.showShortMessage(AppStrings.unsupportedLink) }) {
+            ZhihuMain(
+                navHost = main,
+                tabsState = tabsState,
+                navigate = { coordinator.navigate(it) },
+                navigateContent = { destination, target -> coordinator.navigate(destination, target) },
+                openWebPage = openUrl::invoke,
+                enableLandscapeListDetail = true,
+                articleContent = { article ->
+                    val model: ArticleViewModel = viewModel { ArticleViewModel(article, client.httpClient(), messages) }
+                    ArticleScreen(article, model)
+                },
+            )
+        }
     }
 }

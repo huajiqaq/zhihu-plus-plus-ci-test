@@ -371,8 +371,7 @@
     <string name="release_notes">Release notes</string>
     <string name="full_changelog">View full changelog</string>
     <string name="webdav_sync">WebDAV sync</string>
-    <string name="browser_no_webdav">WebDAV sync is not supported in the browser</string>
-    <string name="browser_webdav_privacy">No server credentials will be saved and no data will be uploaded to a WebDAV server.</string>
+    <string name="browser_webdav_description">Connect directly from the browser. The WebDAV server must allow cross-origin requests (CORS). HTTPS is required except for local addresses. Connection credentials are used only on this page and are not saved in the browser.</string>
     <string name="status">Status</string>
     <string name="connection">Connection</string>
     <string name="server">Server</string>

@@ -37,8 +37,16 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** 平台负责上传事务；浏览器仅接收业务 voiceId，不持有上传密钥。 */
+expect suspend fun uploadVoiceComment(
+    environment: ZhihuApiEnvironment,
+    bytes: ByteArray,
+    durationMs: Long,
+    mimeType: String = "audio/mp4",
+): UploadedVoiceComment
+
 /** Lens video_id 即 voice_info.voice_id；评论上传不等待播放列表或转写。 */
-suspend fun uploadVoiceComment(
+internal suspend fun uploadVoiceCommentDirect(
     environment: ZhihuApiEnvironment,
     bytes: ByteArray,
     durationMs: Long,
