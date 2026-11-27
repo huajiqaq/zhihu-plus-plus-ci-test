@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+@file:OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+
 package com.github.zly2006.zhihu.viewmodel.local
 
 import kotlin.coroutines.resumeWithException
@@ -26,13 +28,13 @@ internal actual suspend fun tryAcquireCrawlingLock(databasePath: String): AutoCl
         when (result) {
             1 -> {
                 val lease = AutoCloseable { request?.release() }
-                continuation.resume(lease) { _, value, _ -> value?.close() }
+                continuation.resume(lease) { _, value, _ -> value.close() }
             }
             0 -> continuation.resume(null) { _, _, _ -> }
             else -> continuation.resumeWithException(IllegalStateException("浏览器未能取得本地推荐锁，请使用支持 Web Locks 的安全页面"))
         }
     }
-    continuation.invokeOnCancellation { request?.release() }
+    continuation.invokeOnCancellation { request.release() }
 }
 
 private external interface BrowserCrawlingLock : JsAny {

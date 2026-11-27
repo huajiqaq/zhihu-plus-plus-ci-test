@@ -151,10 +151,11 @@ private class IosFileDelivery(private val host: UIViewController) : NativeFileDe
         val result = withContext(NonCancellable) {
             ensureExportAccountActive()
             suspendCancellableCoroutine<ArticleExportResult> { continuation ->
+                var requested = false
                 PHPhotoLibrary.sharedPhotoLibrary().performChanges({
-                    PHAssetChangeRequest.creationRequestForAssetFromImageAtFileURL(NSURL.fileURLWithPath(filePath))
+                    requested = PHAssetChangeRequest.creationRequestForAssetFromImageAtFileURL(NSURL.fileURLWithPath(filePath)) != null
                 }) { success, error ->
-                    if (success) continuation.resume(ArticleExportResult.Completed(DomainStrings.imageSavedToPhotos))
+                    if (success && requested) continuation.resume(ArticleExportResult.Completed(DomainStrings.imageSavedToPhotos))
                     else continuation.resumeWithException(IllegalStateException(error?.localizedDescription ?: DomainStrings.exportRenderFailed))
                 }
             }

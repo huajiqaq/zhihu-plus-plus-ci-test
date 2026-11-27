@@ -136,7 +136,7 @@ private class WebVoiceCommentRecorder : VoiceCommentRecorder {
                     recordings += url
                     recordedWebVoiceUrls += url
                     continuation.resume(RecordedVoiceComment(url, duration.toLong(), size.toLong())) { _, recorded, _ ->
-                        recorded?.let(::delete)
+                        delete(recorded)
                     }
                 } else {
                     if (url.isNotEmpty()) browser.delete(url)

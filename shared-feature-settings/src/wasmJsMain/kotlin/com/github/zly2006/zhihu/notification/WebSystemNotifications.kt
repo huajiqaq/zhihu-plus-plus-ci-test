@@ -127,7 +127,7 @@ private class WebSystemNotificationAdapter : RunningSystemNotificationAdapter {
     override suspend fun authorization(): RunningSystemNotificationAuthorization {
         val connection = bridge
         val available = connection?.available() == true
-        val granted = available && connection?.permission() == "granted"
+        val granted = available && connection.permission() == "granted"
         return RunningSystemNotificationAuthorization(granted, granted, supported = available)
     }
 

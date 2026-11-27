@@ -19,6 +19,7 @@
 
 package com.github.zly2006.zhihu.platform
 
+import com.github.zly2006.zhihu.data.navDestination
 import com.github.zly2006.zhihu.i18n.DomainStrings
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.util.AppLog
@@ -37,6 +38,7 @@ import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -118,7 +120,7 @@ internal suspend fun exportNativeCollection(
 
 /** Foundation 的上传协调选项将目录生成真正 ZIP；只在 accessor 有效期内消费临时归档。 */
 private suspend fun createNativeZip(directory: String, outputFile: String) = coroutineScope {
-    val coordinator = NSFileCoordinator(filePresenterOrNil = null)
+    val coordinator = NSFileCoordinator(filePresenter = null)
     val operationJob = currentCoroutineContext()[Job]
     val cancellation = launch {
         try {

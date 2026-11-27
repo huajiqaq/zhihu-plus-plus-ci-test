@@ -188,6 +188,7 @@ val prepareWebNpmResources =
             check(modules.get().dir("katex/dist/fonts").asFile.listFiles().orEmpty().any { it.extension == "woff2" }) { "Missing KaTeX fonts" }
         }
     }
+val mergedWebLicenseDirectory = layout.buildDirectory.dir("generated/web-licenses")
 val mergeWebLicenses =
     tasks.register<MergeWebLicenses>("mergeWebLicenses") {
         dependsOn(tasks.named("exportLibraryDefinitions"), wasmNode.npmInstallTaskProvider)
@@ -197,11 +198,12 @@ val mergeWebLicenses =
                 .map { directory.file(it) }
         })
         codecLicenses.set(layout.projectDirectory.dir("src/wasmJsMain/resources/voice-codec/licenses"))
-        outputFile.set(layout.buildDirectory.file("generated/web-licenses/aboutlibraries.json"))
+        outputFile.set(mergedWebLicenseDirectory.map { it.file("aboutlibraries.json") })
     }
 kotlin.sourceSets.named("wasmJsMain") {
     resources.srcDir(prepareWebNpmResources)
-    resources.srcDir(mergeWebLicenses.flatMap { it.outputFile }.map { it.asFile.parentFile })
+    // 配置缓存只需要目录位置；生成依赖单独声明，不在序列化 CopySpec 时映射任务输出。
+    resources.srcDir(files(mergedWebLicenseDirectory).builtBy(mergeWebLicenses))
 }
 
 val productionWebpack =

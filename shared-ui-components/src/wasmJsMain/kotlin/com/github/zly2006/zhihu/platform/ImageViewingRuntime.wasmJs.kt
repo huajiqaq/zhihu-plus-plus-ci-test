@@ -89,7 +89,7 @@ actual fun rememberImageGalleryOpener(): ImageGalleryOpener {
                     onPageSwipeEnabledChange(nextScale == 1f)
                 }
                 LaunchedEffect(viewport) { zoomTo(scale) }
-                val transform = rememberTransformableState { zoom, pan, _ -> zoomTo(scale * zoom, pan) }
+                val transform = rememberTransformableState { _, zoom, pan, _ -> zoomTo(scale * zoom, pan) }
                 Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { viewport = it }) {
                     AsyncImage(
                         model = rememberMarkdownImageModel(url),

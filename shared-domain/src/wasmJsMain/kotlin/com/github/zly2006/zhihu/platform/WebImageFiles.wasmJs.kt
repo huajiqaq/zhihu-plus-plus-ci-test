@@ -99,7 +99,6 @@ private fun rememberWebImageAction(share: Boolean): (String) -> Unit {
                     messages.showLongMessage(error.message.orEmpty())
                 }
             }
-            Unit
         }
     }
 }
