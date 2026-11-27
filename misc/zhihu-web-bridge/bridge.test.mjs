@@ -33,10 +33,11 @@ const apiSelf = 'https://api.zhihu.com/people/self';
 const profileA = '{"id":"account-A","name":"A"}';
 
 function fixture({href = pages, confirm = true, cookies, clock = Date, top = true} = {}) {
-    const calls = [], menus = [], prompts = [], listeners = new Map(), waiters = new Map();
+    const calls = [], menus = [], prompts = [], alerts = [], listeners = new Map(), waiters = new Map();
     const navigator = {userActivation: {isActive: true}, locks: {request: (_name, _options, run) => run({})}};
     function fire(type, event) { for (const callback of listeners.get(type) || []) callback(event); }
     const window = {
+        alert: text => { alerts.push(text); },
         confirm: text => { prompts.push(text); return typeof confirm === 'function' ? confirm(text) : confirm; },
         open: () => ({location: {replace() {}}}),
         dispatchEvent(e) { fire(e.type, e); return !e.defaultPrevented; },
@@ -65,7 +66,7 @@ function fixture({href = pages, confirm = true, cookies, clock = Date, top = tru
     });
     const start = runInNewContext('(' + pageAdapter + ')', {...context, MessageChannel});
     return {
-        calls, menus, prompts, openVerification: runInNewContext('(' + openAdapter + ')', context),
+        calls, menus, prompts, alerts, openVerification: runInNewContext('(' + openAdapter + ')', context),
         navigate(href) { context.location.href = new URL(href, context.location.href).href; },
         message(event) { fire('message', {source: window, origin: context.location.origin, isTrusted: true, ...event}); },
         activate(value) { navigator.userActivation.isActive = value; },
@@ -81,11 +82,22 @@ function fixture({href = pages, confirm = true, cookies, clock = Date, top = tru
     };
 }
 
-async function verifyProfile(h) {
-    h.menus[0]();
-    const profile = h.call();
-    h.calls.at(-1).load(profileA);
-    assert.equal((await profile.result).kind, 'http');
+async function verifyProfile(h, fromPage = false) {
+    const index = h.calls.length, alerts = h.alerts.length;
+    const grant = fromPage ? h.call('authorizeProfile') : (h.menus[0](), null);
+    const proof = h.calls[index];
+    assert.equal(proof.details.url, me);
+    assert.equal(proof.details.anonymous, false);
+    assert.equal(JSON.parse((await h.call('bridgeStatus').result).body).permission.profile, 'checking');
+    assert.equal((await h.call().result).kind, 'denied');
+    assert.equal(h.alerts.length, alerts, 'authorization must wait for /me');
+    proof.load(profileA);
+    if (grant) assert.deepEqual(await grant.result, {kind: 'http', status: 200, body: '{"authorized":true}'});
+    else assert.match(h.alerts.at(-1), /^Profile verified\./u);
+    assert.equal(h.alerts.length, alerts + (fromPage ? 0 : 1));
+    const status = await h.call('bridgeStatus').result;
+    assert.equal(status.kind, 'http');
+    assert.equal(JSON.parse(status.body).permission.profile, 'granted');
 }
 
 function proveHistoryOwner(h) {
@@ -112,11 +124,11 @@ test('only exact top-level entries are trusted, including during consent and pen
         assert.equal(h.menus.length, 4, href);
         assert.equal((await h.call().result).kind, 'denied', href);
         assert.equal(h.calls.length, 0);
-        assert.deepEqual(JSON.parse((await h.call('authorizeProfile').result).body), {authorized: true});
+        await verifyProfile(h, true);
         assert.ok(h.prompts[0].includes(page.origin + page.pathname));
         const read = h.call();
         h.navigate('#/settings/appearance');
-        h.calls[0].load(profileA);
+        h.calls[1].load(profileA);
         assert.equal((await read.result).body, profileA, 'hash navigation keeps the same entry');
     }
     for (const options of [
@@ -147,15 +159,15 @@ test('only exact top-level entries are trusted, including during consent and pen
             assert.equal((await grant.call().result).kind, 'denied', 'changed-path consent must not grant profile access');
             assert.equal(grant.calls.length, 0);
 
-            const pending = fixture({href}); pending.menus[0]();
+            const pending = fixture({href}); await verifyProfile(pending);
             const read = pending.call();
             pending.navigate(next);
-            pending.calls[0].load(profileA);
+            pending.calls[1].load(profileA);
             assert.deepEqual(await read.result, {kind: 'denied', status: 0, body: ''});
 
-            const queued = fixture({href}); queued.menus[0]();
+            const queued = fixture({href}); await verifyProfile(queued);
             const reply = queued.call();
-            queued.calls[0].load(profileA);
+            queued.calls[1].load(profileA);
             queued.navigate(next);
             assert.deepEqual(await reply.result, {kind: 'denied', status: 0, body: ''}, 'page adapter rechecks already queued replies');
         }
@@ -167,9 +179,9 @@ test('a refused profile grant releases nothing; a granted read keeps credentials
     assert.deepEqual(JSON.parse((await h.call('authorizeProfile').result).body), {authorized: false});
     assert.equal((await h.call().result).kind, 'denied');
     assert.equal(h.calls.length, 0);
-    h.menus[0]();
+    await verifyProfile(h);
     const pending = h.call();
-    const {details, load} = h.calls[0];
+    const {details, load} = h.calls[1];
     assert.equal(details.url, me);
     assert.equal(details.method, 'GET');
     assert.equal(details.anonymous, false);
@@ -181,9 +193,9 @@ test('a refused profile grant releases nothing; a granted read keeps credentials
 });
 
 test('a public answer stays anonymous under a profile grant and cannot return a nested refresh token', async () => {
-    const h = fixture(); h.menus[0]();
+    const h = fixture(); await verifyProfile(h);
     const answer = h.call('answer', '', id);
-    const call = h.calls[0];
+    const call = h.calls[1];
     assert.equal(call.details.anonymous, true);
     assert.equal(call.details.url, 'https://www.zhihu.com/api/v4/answers/' + id);
     call.load('{"nested":{"refresh_token":"synthetic"}}');
@@ -325,7 +337,8 @@ test('QR: an official display link containing the private polling token never re
 test('QR: only a scoped HttpOnly write followed by a matching official profile authorizes the account', async () => {
     const jar = qrCookieJar(), h = fixture({cookies: jar.api});
     await confirmed(h);
-    h.activate(false); assert.equal((await h.call('cookieSignIn').result).kind, 'denied');
+    h.activate(false);
+    assert.deepEqual(await h.call('cookieSignIn').result, {kind: 'unsupported', status: 0, body: 'gesture-required'});
     h.activate(true);
     const commit = h.call('cookieSignIn'); qrMe(h, null);
     await h.callAt(h.calls.length, commit);
@@ -351,7 +364,7 @@ test('QR: a manager that silently drops HttpOnly on the probe never receives the
     const jar = qrCookieJar({attributes: {httpOnly: false}}), h = fixture({cookies: jar.api});
     await confirmed(h);
     const commit = h.call('cookieSignIn'); qrMe(h, null);
-    assert.equal((await commit.result).kind, 'unavailable');
+    assert.deepEqual(await commit.result, {kind: 'unsupported', status: 0, body: 'cookie-attributes-unsupported'});
     assert.equal(jar.writes.length, 0);
     assert.equal((await h.call('profile').result).kind, 'denied');
 });
@@ -382,7 +395,7 @@ test('QR: an expired write callback cannot publish a candidate through an earlie
     let now = Date.now();
     const write = Promise.withResolvers();
     const jar = qrCookieJar({set: write.resolve}), h = fixture({cookies: jar.api, clock: {now: () => now}});
-    h.menus[0]();
+    await verifyProfile(h);
     await confirmed(h);
     const commit = h.call('cookieSignIn'); qrMe(h, null);
     const release = await Promise.race([write.promise, commit.result.then(({kind}) => assert.fail('Expected cookie write before ' + kind))]);
