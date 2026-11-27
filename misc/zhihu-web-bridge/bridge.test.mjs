@@ -1,0 +1,398 @@
+/*
+ * Zhihu++ - Free & Ad-Free Zhihu client for all platforms.
+ * Copyright (C) 2024-2026, zly2006 <i@zly2006.me>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation (version 3 only).
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
+import {MessageChannel} from 'node:worker_threads';
+
+const userscript = await readFile(new URL('./zhihu-web-bridge.user.js', import.meta.url), 'utf8');
+const engine = await readFile(new URL('../../shared-domain/src/wasmJsMain/kotlin/com/github/zly2006/zhihu/account/WebBridgeEngine.wasmJs.kt', import.meta.url), 'utf8');
+const pageAdapter = engine.match(/"""(\(op, id, query, done\) => \{[\s\S]*?)"""/u)[1];
+const openAdapter = engine.match(/"""(\(\) => \{[^]*?window\.dispatchEvent\(new Event\('zhihu\+\+\/verification\/open\/1'[^]*?)"""/u)[1];
+const local = 'http://127.0.0.1:8080';
+const pages = 'https://zly2006.github.io/zhihu-plus-plus/';
+const id = '9007199254740993123';
+const me = 'https://www.zhihu.com/api/v4/me';
+const apiSelf = 'https://api.zhihu.com/people/self';
+const profileA = '{"id":"account-A","name":"A"}';
+
+function fixture({href = pages, confirm = true, cookies, clock = Date, top = true} = {}) {
+    const calls = [], menus = [], prompts = [], listeners = new Map(), waiters = new Map();
+    const navigator = {userActivation: {isActive: true}, locks: {request: (_name, _options, run) => run({})}};
+    function fire(type, event) { for (const callback of listeners.get(type) || []) callback(event); }
+    const window = {
+        confirm: text => { prompts.push(text); return typeof confirm === 'function' ? confirm(text) : confirm; },
+        open: () => ({location: {replace() {}}}),
+        dispatchEvent(e) { fire(e.type, e); return !e.defaultPrevented; },
+        addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+        removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+        postMessage(data, origin, ports) {
+            assert.equal(origin, context.location.origin);
+            const message = structuredClone({data, ports}, {transfer: ports});
+            fire('message', {source: window, origin, isTrusted: true, ...message});
+        },
+    };
+    window.top = top ? window : {};
+    const context = {window, URL, navigator, Event, location: new URL(href), Date: clock,
+        setTimeout: (fn, delay) => setTimeout(fn, delay).unref(), clearTimeout};
+    runInNewContext(userscript, {
+        ...context, URLSearchParams, document: {addEventListener() {}}, GM_cookie: cookies, crypto: globalThis.crypto, atob, btoa,
+        GM_info: {scriptHandler: 'Tampermonkey', version: '5.4'},
+        GM_registerMenuCommand: (_label, fn) => menus.push(fn) - 1,
+        GM_xmlhttpRequest(details) {
+            const call = {details, load(body, status = 200) { details.onload({status, finalUrl: details.url, responseText: body}); }};
+            calls.push(call);
+            waiters.get(calls.length - 1)?.(call);
+            waiters.delete(calls.length - 1);
+            return {abort: () => details.onabort()};
+        },
+    });
+    const start = runInNewContext('(' + pageAdapter + ')', {...context, MessageChannel});
+    return {
+        calls, menus, prompts, openVerification: runInNewContext('(' + openAdapter + ')', context),
+        navigate(href) { context.location.href = new URL(href, context.location.href).href; },
+        message(event) { fire('message', {source: window, origin: context.location.origin, isTrusted: true, ...event}); },
+        activate(value) { navigator.userActivation.isActive = value; },
+        callAt(index, pending) {
+            return calls[index] ?? Promise.race([new Promise(resolve => waiters.set(index, resolve)),
+                pending.result.then(({kind}) => assert.fail('Expected another request before ' + kind))]);
+        },
+        call(op = 'profile', query = '', resource = '') {
+            const {promise, resolve} = Promise.withResolvers();
+            start(op, resource, query, (kind, status, body) => resolve({kind, status, body}));
+            return {result: promise};
+        },
+    };
+}
+
+async function verifyProfile(h) {
+    h.menus[0]();
+    const profile = h.call();
+    h.calls.at(-1).load(profileA);
+    assert.equal((await profile.result).kind, 'http');
+}
+
+function proveHistoryOwner(h) {
+    const proof = h.calls.at(-1);
+    assert.equal(proof.details.url, me);
+    assert.equal(proof.details.anonymous, false);
+    proof.load(profileA);
+    assert.equal(h.calls.at(-1).details.url, apiSelf);
+    h.calls.at(-1).load(profileA);
+}
+
+async function startHistory(h, op, query) {
+    const index = h.calls.length;
+    const pending = h.call(op, query, 'account-A');
+    await h.callAt(index, pending);
+    proveHistoryOwner(h);
+    return pending;
+}
+
+test('only exact top-level entries are trusted, including during consent and pending replies', async () => {
+    for (const href of [local, local + '/index.html', pages, pages + 'index.html',
+        local + '/?entry=local#/settings', pages + '?entry=pages#/answer/42']) {
+        const h = fixture({href}), page = new URL(href);
+        assert.equal(h.menus.length, 4, href);
+        assert.equal((await h.call().result).kind, 'denied', href);
+        assert.equal(h.calls.length, 0);
+        assert.deepEqual(JSON.parse((await h.call('authorizeProfile').result).body), {authorized: true});
+        assert.ok(h.prompts[0].includes(page.origin + page.pathname));
+        const read = h.call();
+        h.navigate('#/settings/appearance');
+        h.calls[0].load(profileA);
+        assert.equal((await read.result).body, profileA, 'hash navigation keeps the same entry');
+    }
+    for (const options of [
+        {href: 'http://127.0.0.1:8081'}, {href: 'http://localhost:8080'}, {href: local + '/other'},
+        {href: 'http://user@127.0.0.1:8080/'}, {href: 'https://user:password@zly2006.github.io/zhihu-plus-plus/'},
+        {href: 'http://zly2006.github.io/zhihu-plus-plus/'}, {href: 'https://zly2006.github.io:8443/zhihu-plus-plus/'},
+        {href: 'https://zly2006.github.io/'}, {href: 'https://zly2006.github.io/other-project/'},
+        {href: pages.slice(0, -1)}, {href: pages + 'nested/'}, {href: pages + 'index.html/extra'},
+        {href: pages, top: false}, {href: local, top: false},
+    ]) {
+        const h = fixture(options);
+        assert.equal(h.menus.length, 0, options.href);
+        assert.equal((await h.call().result).kind, 'denied', options.href);
+        assert.equal(h.openVerification(), false);
+        assert.equal(h.calls.length, 0);
+    }
+    for (const href of [local + '/', pages]) {
+        const h = fixture({href}), port = {postMessage() { assert.fail('untrusted event accepted'); }};
+        const data = {type: 'zhihu++/read/1', op: 'answer', id: '42', query: ''};
+        for (const event of [{origin: 'https://other.invalid'}, {source: {}}, {isTrusted: false}, {ports: []}, {ports: [port, port]}]) {
+            h.message({data, ports: [port], ...event});
+        }
+        assert.equal(h.calls.length, 0);
+        for (const next of [href + 'index.html', href + 'other/']) {
+            const grant = fixture({href, confirm: () => { grant.navigate(next); return true; }});
+            assert.deepEqual(await grant.call('authorizeProfile').result, {kind: 'denied', status: 0, body: ''});
+            grant.navigate(href);
+            assert.equal((await grant.call().result).kind, 'denied', 'changed-path consent must not grant profile access');
+            assert.equal(grant.calls.length, 0);
+
+            const pending = fixture({href}); pending.menus[0]();
+            const read = pending.call();
+            pending.navigate(next);
+            pending.calls[0].load(profileA);
+            assert.deepEqual(await read.result, {kind: 'denied', status: 0, body: ''});
+
+            const queued = fixture({href}); queued.menus[0]();
+            const reply = queued.call();
+            queued.calls[0].load(profileA);
+            queued.navigate(next);
+            assert.deepEqual(await reply.result, {kind: 'denied', status: 0, body: ''}, 'page adapter rechecks already queued replies');
+        }
+    }
+});
+
+test('a refused profile grant releases nothing; a granted read keeps credentials off the port', async () => {
+    const h = fixture({confirm: false});
+    assert.deepEqual(JSON.parse((await h.call('authorizeProfile').result).body), {authorized: false});
+    assert.equal((await h.call().result).kind, 'denied');
+    assert.equal(h.calls.length, 0);
+    h.menus[0]();
+    const pending = h.call();
+    const {details, load} = h.calls[0];
+    assert.equal(details.url, me);
+    assert.equal(details.method, 'GET');
+    assert.equal(details.anonymous, false);
+    assert.equal(details.redirect, 'manual');
+    load('{"id":"fixture","name":"测试","email":"private","access_token":"synthetic"}');
+    const result = await pending.result;
+    assert.equal(result.kind, 'http');
+    assert.deepEqual(JSON.parse(result.body), {id: 'fixture', name: '测试'});
+});
+
+test('a public answer stays anonymous under a profile grant and cannot return a nested refresh token', async () => {
+    const h = fixture(); h.menus[0]();
+    const answer = h.call('answer', '', id);
+    const call = h.calls[0];
+    assert.equal(call.details.anonymous, true);
+    assert.equal(call.details.url, 'https://www.zhihu.com/api/v4/answers/' + id);
+    call.load('{"nested":{"refresh_token":"synthetic"}}');
+    assert.deepEqual(await answer.result, {kind: 'denied', status: 0, body: ''});
+});
+
+test('opening a challenge cannot clear it until the official appeal confirms it', async () => {
+    const h = fixture(), challengeUrl = 'https://www.zhihu.com/account/unhuman?session=fixture';
+    const answer = h.call('answer', '', '42');
+    h.calls[0].load(JSON.stringify({error: {code: 40352, redirect: challengeUrl}}), 403);
+    assert.deepEqual(await answer.result, {kind: 'challenge', status: 0, body: ''});
+    assert.ok(h.openVerification());
+    const check = h.call('verificationCheck'), appeal = h.calls.at(-1);
+    assert.equal(appeal.details.url, 'https://www.zhihu.com/api/v4/anticrawl/new_captcha_appeal?session=fixture');
+    assert.equal(appeal.details.headers.Referer, challengeUrl);
+    appeal.load('{"block_level":1}');
+    assert.deepEqual(JSON.parse((await check.result).body), {verified: false});
+    const retry = h.call('verificationCheck');
+    h.calls.at(-1).load('{"block_level":0}');
+    assert.deepEqual(JSON.parse((await retry.result).body), {verified: true});
+    assert.equal(h.calls.length, 3, 'verification cannot replay the failed request');
+});
+
+test('a verified profile alone cannot read history; a separate grant is required', async () => {
+    const h = fixture(); await verifyProfile(h);
+    assert.equal((await h.call('historySetting', '', 'account-A').result).kind, 'denied');
+    assert.equal(h.calls.length, 1);
+    h.menus[2]();
+    const read = await startHistory(h, 'historySetting', '');
+    h.calls.at(-1).load('{"disabled":false,"internal":"no"}');
+    proveHistoryOwner(h);
+    assert.deepEqual(JSON.parse((await read.result).body), {disabled: false});
+});
+
+test('switching from A to B during a history read expires A’s grant without releasing B’s data', async () => {
+    const h = fixture();
+    await verifyProfile(h); h.menus[2]();
+    const p = await startHistory(h, 'history', 'offset=0&limit=10');
+    assert.equal(h.calls.at(-1).details.url, 'https://api.zhihu.com/unify-consumption/read_history?offset=0&limit=10');
+    h.calls.at(-1).load(JSON.stringify({data: [{card_type: 'read_history', data: {header: {title: 'B private history'},
+        action: {type: 'router', url: `zhihu://answers/${id}`}, extra: {content_token: id, content_type: 'answer', read_time: 1}}}],
+        paging: {is_end: true, next: ''}}));
+    assert.equal(h.calls.at(-1).details.url, me);
+    const profileB = '{"id":"account-B","name":"B private profile"}';
+    h.calls.at(-1).load(profileB);
+    assert.deepEqual(await p.result, {kind: 'expired', status: 0, body: ''});
+    const count = h.calls.length;
+    h.menus[2]();
+    assert.equal((await h.call('historySetting', '', 'account-A').result).kind, 'denied');
+    assert.equal(h.calls.length, count, 'a new menu click cannot reuse A’s stale profile');
+    const refresh = h.call(); h.calls.at(-1).load(profileB); await refresh.result;
+    assert.equal((await h.call('historySetting', '', 'account-B').result).kind, 'denied');
+    h.menus[2]();
+    assert.equal((await h.call('historySetting', '', 'account-A').result).kind, 'expired');
+    assert.equal(h.calls.length, count + 1, 'A’s old client cannot use B’s new grant');
+});
+
+test('the API host must authenticate the same history owner as the website', async () => {
+    const h = fixture(); await verifyProfile(h); h.menus[2]();
+    const pending = await startHistory(h, 'historySetting', '');
+    h.calls.at(-1).load('{"disabled":false}');
+    assert.equal(h.calls.at(-1).details.url, me); h.calls.at(-1).load(profileA);
+    assert.equal(h.calls.at(-1).details.url, apiSelf); h.calls.at(-1).load('{"id":"other-account","name":"B"}');
+    assert.deepEqual(await pending.result, {kind:'expired',status:0,body:''});
+    assert.equal((await h.call('historySetting', '', 'account-A').result).kind, 'denied');
+});
+
+const qrEndpoint = 'https://www.zhihu.com/api/v3/account/api/login/qrcode';
+const signin = 'https://www.zhihu.com/signin';
+const pollKey = 'fixture-private-poll-123', display = 'https://www.zhihu.com/account/scan/login/fixture-phone-456';
+const qrCreated = {link: display, token: pollKey, expires_at: 90};
+const issued = 'fixture.browser.ticket';
+const confirmedQr = {success: true, user_id: 'account-A', cookie: `ignored=a; z_c0=${issued}; Domain=bad.invalid; Path=/private`, access_token: 'not-for-page'};
+
+function qrRequest(h, method, url, anonymous) {
+    const call = h.calls.at(-1);
+    assert.equal(call.details.method, method); assert.equal(call.details.url, url); assert.equal(call.details.anonymous, anonymous);
+    return call;
+}
+function qrMe(h, profile) {
+    qrRequest(h, 'GET', me, false).load(profile ?? '{"error":{"code":100,"message":"ERR_TICKET_NOT_EXIST"}}', profile ? 200 : 401);
+}
+async function startQr(h, data = qrCreated) {
+    const start = h.call('loginQrStart');
+    qrMe(h, null);
+    qrRequest(h, 'POST', qrEndpoint, true).load(JSON.stringify(data));
+    return start.result;
+}
+async function pollQr(h, info) {
+    const poll = h.call('loginQrPoll');
+    qrRequest(h, 'GET', qrEndpoint + '/' + pollKey + '/scan_info', true).load(JSON.stringify(info));
+    return poll.result;
+}
+async function confirmed(h) {
+    assert.deepEqual(JSON.parse((await startQr(h)).body), {state: 'ready', link: display});
+    assert.deepEqual(JSON.parse((await pollQr(h, confirmedQr)).body), {state: 'confirmed'});
+}
+function qrCookieJar({existing = [], attributes = {}, realAttributes = {}, set} = {}) {
+    const writes = [], records = new Map();
+    return {writes, api: {
+        list({url, name}, done) {
+            assert.equal(url, signin);
+            done(records.has(name) ? [records.get(name)] : name === 'z_c0' ? existing : []);
+        },
+        set(details, done) {
+            const real = details.name === 'z_c0';
+            records.set(details.name, {...details, domain: 'www.zhihu.com', hostOnly: true, ...(real ? realAttributes : attributes)});
+            if (real) {
+                writes.push({...details});
+                if (set) return set(done);
+            }
+            done();
+        },
+        delete({name}, done) {
+            assert.notEqual(name, 'z_c0');
+            records.delete(name); done();
+        },
+    }};
+}
+
+test('QR: scanning is not confirmation, even if the scan response contains a ticket', async () => {
+    const h = fixture();
+    assert.deepEqual(JSON.parse((await startQr(h)).body), {state: 'ready', link: display});
+    assert.deepEqual(JSON.parse((await pollQr(h, {...confirmedQr, status: 1})).body), {state: 'scanned'});
+    const count = h.calls.length;
+    assert.equal((await h.call('cookieSignIn').result).kind, 'denied');
+    assert.equal((await h.call('profile').result).kind, 'denied');
+    assert.equal(h.calls.length, count);
+});
+
+test('QR: an official display link containing the private polling token never reaches the page', async () => {
+    const h = fixture();
+    const link = display.replace('fixture-phone-456', 'prefix_' + pollKey + '_suffix');
+    assert.deepEqual(JSON.parse((await startQr(h, {...qrCreated, link})).body), {state: 'official'});
+    assert.equal((await h.call('loginQrPoll').result).kind, 'denied');
+    assert.equal(h.calls.length, 2);
+});
+
+test('QR: only a scoped HttpOnly write followed by a matching official profile authorizes the account', async () => {
+    const jar = qrCookieJar(), h = fixture({cookies: jar.api});
+    await confirmed(h);
+    h.activate(false); assert.equal((await h.call('cookieSignIn').result).kind, 'denied');
+    h.activate(true);
+    const commit = h.call('cookieSignIn'); qrMe(h, null);
+    await h.callAt(h.calls.length, commit);
+    assert.deepEqual(jar.writes, [{url: signin, name: 'z_c0', value: issued, path: '/', secure: true, httpOnly: true}]);
+    assert.equal((await h.call('profile').result).kind, 'denied');
+    qrMe(h, profileA);
+    assert.deepEqual(await commit.result, {kind: 'http', status: 200, body: '{"authorized":true}'});
+    const profile = h.call(); qrMe(h, profileA); assert.equal((await profile.result).body, profileA);
+    const switched = h.call(); qrMe(h, '{"id":"account-B","name":"B"}');
+    assert.equal((await switched.result).kind, 'expired');
+});
+
+test('QR: an existing session cookie is never overwritten by the confirmed ticket', async () => {
+    const jar = qrCookieJar({existing: [{name: 'z_c0', value: 'other-sign-in'}]}), h = fixture({cookies: jar.api});
+    await confirmed(h);
+    const commit = h.call('cookieSignIn'); qrMe(h, null);
+    assert.equal((await commit.result).kind, 'denied');
+    assert.equal(jar.writes.length, 0);
+    assert.equal((await h.call('profile').result).kind, 'denied');
+});
+
+test('QR: a manager that silently drops HttpOnly on the probe never receives the real ticket', async () => {
+    const jar = qrCookieJar({attributes: {httpOnly: false}}), h = fixture({cookies: jar.api});
+    await confirmed(h);
+    const commit = h.call('cookieSignIn'); qrMe(h, null);
+    assert.equal((await commit.result).kind, 'unavailable');
+    assert.equal(jar.writes.length, 0);
+    assert.equal((await h.call('profile').result).kind, 'denied');
+});
+
+test('QR: an insecure real cookie readback cannot authorize a profile after a successful probe', async () => {
+    const jar = qrCookieJar({realAttributes: {httpOnly: false}}), h = fixture({cookies: jar.api});
+    await confirmed(h);
+    const commit = h.call('cookieSignIn'), count = h.calls.length;
+    qrMe(h, null);
+    assert.equal((await commit.result).kind, 'unavailable');
+    assert.equal(jar.writes.length, 1);
+    assert.equal(h.calls.length, count);
+    assert.equal((await h.call('profile').result).kind, 'denied');
+});
+
+test('QR: a different account returned by the post-write /me does not get profile access', async () => {
+    const jar = qrCookieJar(), h = fixture({cookies: jar.api});
+    await confirmed(h);
+    const commit = h.call('cookieSignIn'); qrMe(h, null);
+    await h.callAt(h.calls.length, commit);
+    qrMe(h, '{"id":"account-B","name":"B"}');
+    assert.equal((await commit.result).kind, 'denied');
+    assert.equal(jar.writes.length, 1);
+    assert.equal((await h.call('profile').result).kind, 'denied');
+});
+
+test('QR: an expired write callback cannot publish a candidate through an earlier profile grant', async () => {
+    let now = Date.now();
+    const write = Promise.withResolvers();
+    const jar = qrCookieJar({set: write.resolve}), h = fixture({cookies: jar.api, clock: {now: () => now}});
+    h.menus[0]();
+    await confirmed(h);
+    const commit = h.call('cookieSignIn'); qrMe(h, null);
+    const release = await Promise.race([write.promise, commit.result.then(({kind}) => assert.fail('Expected cookie write before ' + kind))]);
+    const racing = h.call('profile'); qrMe(h, profileA);
+    assert.equal((await racing.result).kind, 'expired');
+    const count = h.calls.length;
+    now += qrCreated.expires_at * 1000;
+    release();
+    assert.deepEqual(await commit.result, {kind: 'expired', status: 0, body: ''});
+    assert.equal(h.calls.length, count);
+    const late = h.call('profile'); qrMe(h, profileA);
+    assert.equal((await late.result).kind, 'expired');
+});

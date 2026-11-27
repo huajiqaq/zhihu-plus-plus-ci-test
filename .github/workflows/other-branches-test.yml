@@ -1,0 +1,137 @@
+name: Build Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '仅构建，不执行回归测试'
+        type: choice
+        required: true
+        default: all
+        options: [all, lite, full, desktop, web, ios, macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-check-${{ github.ref }}-${{ inputs.target || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: inputs.target != 'ios' && inputs.target != 'macos'
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.target == 'all' && '["lite","full","desktop","web"]' || format('["{0}"]', inputs.target)) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: ./.github/actions/setup-build-inputs
+        with:
+          upstream-tools: ${{ matrix.target != 'web' }}
+      - name: Install Android NDK
+        if: matrix.target == 'full'
+        run: |
+          sdkmanager --install "ndk;29.0.14206865"
+          printf 'ANDROID_NDK_HOME=%s/ndk/29.0.14206865\n' "$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        if: matrix.target == 'full'
+        with:
+          override: true
+      - name: Prepare Android Rust toolchain
+        if: matrix.target == 'full'
+        run: |
+          cargo install cargo-ndk --locked
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Build selected target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            lite) bash ./gradlew :app:assembleLiteDebug -PzhihuAndroidVariant=lite -PzhihuUpstreamPatches=true --max-workers=2 ;;
+            full) bash ./gradlew :app:assembleFullDebug -PzhihuAndroidVariant=full -PzhihuUpstreamPatches=true --max-workers=2 ;;
+            desktop) bash ./gradlew :desktopApp:compileKotlin -PzhihuUpstreamPatches=true --max-workers=2 ;;
+            web) bash ./gradlew :webApp:wasmJsBrowserDistribution -PzhihuUpstreamPatches=false -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=2 ;;
+            *) exit 1 ;;
+          esac
+      - name: Upload Android APK
+        if: matrix.target == 'lite' || matrix.target == 'full'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.target }}
+          path: app/build/outputs/apk/${{ matrix.target }}/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Web distribution
+        if: matrix.target == 'web'
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-web
+          path: webApp/build/dist/wasmJs/productionExecutable/
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: Build macOS app
+    if: inputs.target == 'all' || inputs.target == 'macos'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: ./.github/actions/setup-build-inputs
+        with:
+          native-cache-scope: macos-build-only
+      - name: Link native macOS app
+        run: bash ./gradlew :macosApp:linkDebugExecutableMacosArm64 -PzhihuUpstreamPatches=true --max-workers=1
+
+  ios:
+    name: Build iOS simulator app
+    if: inputs.target == 'all' || inputs.target == 'ios'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - name: Prepare Apple build inputs
+        id: inputs
+        uses: ./.github/actions/setup-build-inputs
+        with:
+          native-cache-scope: ios-build-only
+      - name: Build unsigned simulator app
+        env:
+          ZHIHU_GRADLE_JVMARGS: '-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+          ZHIHU_GRADLE_MAX_WORKERS: '1'
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          export ZHIHU_PYTHON_BIN_DIR="$(dirname "$(command -v python3)")"
+          xcodebuild -project iosApp/ZhihuPlusPlus.xcodeproj -scheme ZhihuPlusPlus \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-build-only" CODE_SIGNING_ALLOWED=NO build
+      - name: Save Kotlin Native cache
+        if: success() && steps.inputs.outputs.native-cache-writable == 'true' && steps.inputs.outputs.native-cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.konan
+          key: ${{ steps.inputs.outputs.native-cache-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-ios-simulator
+          path: ${{ runner.temp }}/ios-build-only/Build/Products/Debug-iphonesimulator/*.app/
+          if-no-files-found: error
+          retention-days: 7
