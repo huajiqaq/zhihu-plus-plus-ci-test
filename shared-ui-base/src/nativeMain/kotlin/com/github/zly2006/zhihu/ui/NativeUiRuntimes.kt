@@ -29,7 +29,6 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.unit.em
 import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
-import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.notification.NotificationSettingsStore
 import com.github.zly2006.zhihu.platform.LocalNativeFileDelivery
@@ -50,17 +49,12 @@ import com.github.zly2006.zhihu.viewmodel.NativePaginationEnvironment
 import com.github.zly2006.zhihu.viewmodel.NotificationEnvironment
 import com.github.zly2006.zhihu.viewmodel.filter.encodeBlocklistBackup
 import com.github.zly2006.zhihu.viewmodel.filter.getContentFilterDatabase
-import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.serialization.json.Json
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSString
-import platform.Foundation.NSUTF8StringEncoding
-import platform.Foundation.create
-import platform.Foundation.dataUsingEncoding
 import org.jetbrains.skia.Image as SkiaImage
 
 @Composable
@@ -183,7 +177,6 @@ actual fun ZhihuHtmlWebViewContent(html: String): Unit = error("$platformName æš
 actual val isLegacyWebViewSupported: Boolean = false
 
 @Composable
-@OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
 actual fun rememberBlocklistRuleExporter(): suspend () -> String {
     val database = remember { getContentFilterDatabase() }
     val delivery = LocalNativeFileDelivery.current

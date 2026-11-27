@@ -24,10 +24,34 @@
 ## 执行与门禁
 
 - 触发规则、平台版本和分片配置以 [PR 工作流](../.github/workflows/pr.yml) 为准；不在文档复制易变参数或统计数字。
-- 仅改动 PR 工作流列为文档的路径时跳过重检查；能识别的平台专属改动只运行相关检查，其他路径按完整应用检查处理。[Build Check](../.github/workflows/other-branches-test.yml) 为独立手动纯构建入口，可选择 Android、桌面或 Web，不执行回归测试；它不能替代 PR 中明确选定的行为检查。
+- 仅改动 PR 工作流列为文档的路径时跳过重检查；能识别的平台专属改动只运行相关检查，其他路径按完整应用检查处理。[Build Check](../.github/workflows/other-branches-test.yml) 是独立手动构建/打包入口，不执行回归、启动应用或部署服务；它不取消或替代 PR 中明确选定的行为检查。
 - 格式检查与 APK 构建复用同一任务环境；设备分片复用已构建的 APK。无测试模块不启动空任务。
 - 门禁只接受选定任务成功及未选任务跳过；分类失败、缺报告、零用例或实际失败不能放行。模拟器系统故障与产品失败分别报告，不用自动关窗、忽略失败或重试掩盖。
 - 应用消费者与来源校验不证明上游所有模块兼容；普通 PR 不保证仅在 Release 打包或优化时出现的问题。被删专项的细分行为可能不再自动检出。
+
+## 手动构建与打包
+
+Actions → **Build Check** → **Run workflow** 的 `target` 当前提供下列选项，实际选择与命令仍以[工作流](../.github/workflows/other-branches-test.yml)为准：
+
+| `target` | 构建或打包内容 |
+| --- | --- |
+| `all` | 所有下列平台与 AIGC 服务源码检查 |
+| `lite` / `full` | 对应 Android Debug APK |
+| `linux` / `desktop` | JVM Linux x64 AppImage；`desktop` 为 `linux` 的兼容入口 |
+| `windows` | JVM Windows x64 Release 应用目录、per-user MSI 与 unsigned MSIX |
+| `desktop-macos` | macOS arm64 JVM 应用归档，含 ad-hoc 签名 |
+| `macos` | macOS arm64 原生 Debug 应用归档 |
+| `web` | Wasm 生产静态目录及必要资源检查 |
+| `ios` | 同时选择设备与模拟器构建 |
+| `ios-device` | arm64 Release unsigned IPA 与归档检查，不执行 XCTest |
+| `ios-simulator` | arm64 Debug 模拟器应用归档，不启动 Simulator |
+| `aigc-server` | 锁定依赖的 `cargo check`，不运行测试或部署 |
+
+Windows MSI 使用 [package-windows-msi.ps1](../.github/scripts/package-windows-msi.ps1) 的官方 JDK `jpackage` per-user 模板及安装器通知注册；Linux 使用 [package-linux-appimage.py](../.github/scripts/package-linux-appimage.py) 打包 JRE、朗读客户端依赖及许可。Web 使用 Node.js 24，检查通知 Service Worker、本地 KaTeX 字体、按需 FFmpeg 核心及来源清单，必须上传完整静态目录。
+
+这些入口只上传 Actions 制品，不发布 Release、Pages 或后端。unsigned MSIX / IPA 仍需适当签名才能安装，macOS ad-hoc 签名不等于公证；文件存在、归档检查或构建成功都不能证明启动、通知、录音、导出与账号写入可用。运行中任务应标为“构建中”，不能预报成功。用户明确要求不回归时只选择纯构建入口，记录“未执行回归”，不修改既有门禁或将未执行记为通过。
+
+既有 `Pull Request Check` 的 Web 边界检查及 [iOS Release / Simulator 验收](../iosApp/README.md#手动构建与-ci-验收)继续保留：iOS 仍通过 `checks=ios` 或 `checks=all` 配合 `apple_release` 显式选择，`ios_stage` 可选 `all`、`release`、`simulator`。这些行为门禁与 Build Check 的职责不同。
 
 ## 清理与验证
 

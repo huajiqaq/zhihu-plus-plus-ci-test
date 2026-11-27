@@ -31,6 +31,8 @@ import com.github.zly2006.zhihu.viewmodel.CollectionHtmlExportProgress
 import com.github.zly2006.zhihu.viewmodel.CollectionHtmlExportResult
 import com.github.zly2006.zhihu.viewmodel.CollectionItem
 import com.github.zly2006.zhihu.viewmodel.ensureExportAccountActive
+import com.github.zly2006.zhihu.viewmodel.fetchContentDetail
+import kotlin.time.Clock
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
@@ -103,7 +105,7 @@ internal suspend fun exportNativeCollection(
             }
         }
         if (succeeded == 0) return@withNativeExportDirectory ArticleExportResult.Cancelled
-        val zipPath = "$directory/${buildCollectionExportZipFileName(collectionTitle)}"
+        val zipPath = "$directory/${buildCollectionExportZipFileName(collectionTitle, Clock.System.now().toEpochMilliseconds())}"
         createNativeZip(contentDirectory, zipPath)
         ensureExportAccountActive()
         delivery.saveFile(zipPath, image = false)

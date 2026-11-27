@@ -18,9 +18,11 @@ xcodebuild -project iosApp/ZhihuPlusPlus.xcodeproj -scheme ZhihuPlusPlus \
 
 `.app` 应包含 `compose-resources/`、`misc/emoji_mapping.json`、`misc/emojis/`、`LICENSE` 和 `aboutlibraries.json`。在获准的已安装模拟器中核验启动和资源加载；「开源许可」使用 Android Lite 依赖清单（`:app:prepareLibraryDefinitionsLiteDebug`），不等于完整 iOS 依赖审计。应用本身使用[仓库 AGPL-3.0-only 许可证](../LICENSE)。
 
-## 手动 CI 验收
+## 手动构建与 CI 验收
 
-只编译时使用 `Build Check`，选择 `target=ios`：在 macOS runner 构建未签名模拟器应用，不启动模拟器或运行回归。编译成功不代表设备交互已验收。
+只构建/打包时使用 [Build Check](../.github/workflows/other-branches-test.yml)：`target=ios` 同时构建 arm64 设备 Release unsigned IPA 与 arm64 模拟器 Debug `.app.zip`；只需要其中一项时选择 `ios-device` 或 `ios-simulator`。该入口只上传 Actions 制品，不启动模拟器、不执行回归或公开发布。
+
+**unsigned IPA 不是可直接安装的签名包**；设备安装还需合适的证书、描述文件和签名流程。归档、编译与链接成功都不代表模拟器或实机交互已验收。
 
 现有 `Pull Request Check` 工作流默认不运行 iOS。手动选择 `checks=ios` 可只重验 iOS；`checks=all` 并开启 `apple_release` 则一并验收 Apple Release。`ios_stage=all` 默认运行两项，任一失败都会使聚合门禁失败；仅重验失败阶段时可选 `release` 或 `simulator`，单项成功不代表完整 iOS 验收。两项职责分别为：
 
@@ -39,10 +41,13 @@ SwiftUI `.ignoresSafeArea(.all)` 将整个窗口交给 Compose；`OnFocusBehavio
 - 登录、长文编辑和评论输入须能滚到键盘及候选栏上方。核验键盘收放和横竖屏切换后的安全区、末行、选区、草稿与阅读位置，不整体抬升顶栏、裁切正文或留下重复底距。
 - 创作和评论核验使用隔离合成数据，不提交内容或发送评论；登录页只输入测试数字，不发送验证码、不登录。缺少输入环境或合成数据时记录未验证。
 
-本地系统通知走启动期 delegate 和共享账号检查，不配置 APNs，不保证 iOS 挂起或退出后轮询。普通网页使用 WKWebView，明确选择「在浏览器打开」才外跳。
+## 平台能力与使用入口
 
-本地内容与过滤规则已有 Room 持久化实现，使用 `BundledSQLiteDriver` 和共享 schema、迁移。两个数据库位于应用 Documents 目录中的 `local-content.db` 与 `content-filter.db`，分别保存本地内容任务、结果、行为等数据，以及曝光、打开记录和关键词、用户、问题作者、主题等屏蔽规则。Documents 目录不可用时明确失败，不退回临时库或空库；具体写入、迁移与重启恢复仍须在对应运行环境核验，不能仅凭页面打开或编译成功判断。
+- **阅读与翻页**：使用有 Apple 原生制品的 HRM 渲染，不提供仅 Android/JVM 发布的提椠引擎。「阅读与排版 → 翻页」提供距离、参考线、首尾切换回答和默认关闭的悬浮按钮，按钮避让安全区与软件键盘。回答切换复用共享手势。iOS 音量键保留系统音量用途，不能借用为翻页键；不显示对应开关，专用外接键盘翻页快捷键尚未接入。
+- **朗读与语音**：阅读页「朗读」通过 `AVSpeechSynthesizer` 接入共享播放器的队列、暂停/继续、进度与语速控制，音色取决于系统。语音评论使用 `AVAudioRecorder` 生成 AAC，需麦克风许可；录音、播放和 TTS 由音频会话统一协调占用及中断，后台行为仍受 iOS 生命周期限制。
+- **导出与分享**：阅读页可导出 HTML、PNG 长图及带评论图片。PNG 通过 Photos 写入照片图库，需添加照片权限；HTML 等文件通过 Files 文档导出选择器保存。「导航与交互 → 分享操作」使用 `UIActivityViewController` 分享真实文件附件、链接或 Markdown 文本，iPad 使用当前窗口内的 popover 锚点。复制链接仍走剪贴板，取消或拒绝权限不会报成保存成功。
+- **通知与网页**：本地系统通知走启动期 delegate 和共享账号检查，不配置 APNs，不保证应用挂起或退出后轮询。普通网页使用 WKWebView，明确选择「在浏览器打开」才外跳。
+- **本地数据**：内容与过滤规则由 Room、`BundledSQLiteDriver` 及共享迁移持久化，保存在应用 Documents 下的 `local-content.db` 和 `content-filter.db`。目录不可用时明确失败，不退回临时库或空库。
+- **同步与标记**：设置中的 WebDAV 同步使用用户配置的服务；AIGC 标记默认关闭，需主动启用并连接可用的独立服务。客户端能力不代表服务已经部署。
 
-「阅读与排版 → 翻页」复用共享翻页距离、参考线、首尾切换回答和可拖拽悬浮按钮；按钮默认关闭，开启后仅在支持翻页的页面、宿主活跃且软件键盘未显示时出现，并避让安全区。回答切换手势复用共享上下/左右滑动实现及既有偏好。音量键翻页和专用外接键盘翻页快捷键未接入，不显示音量键开关。
-
-「导航与交互 → 分享操作」的系统分享使用 `UIActivityViewController` 发送现有链接或 Markdown 文本，iPad 采用当前窗口内的 popover 锚点；复制链接仍走剪贴板。HTML 和图片导出尚未接入，不开放对应入口。构建检查只覆盖编译与链接，不代表这些交互已通过模拟器或实机验收。
+这些入口已接入相应平台 API；权限、文件交付、音频中断、数据库迁移及重启恢复仍需对应环境验收，不能以源码存在或构建成功代替模拟器、实机运行结果。

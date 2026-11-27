@@ -195,12 +195,18 @@ private class JvmReadingSpeechEngine(private val scope: CoroutineScope) : Readin
             if (checkpoint !== pauseCheckpoint || checkpoint.generation != generation || checkpoint.child !== process) throw failure
             val child = checkpoint.child
             shutdownProcess()
+            val shutdownGeneration = generation
+            val pendingTermination = termination
             withContext(NonCancellable + Dispatchers.IO) {
                 if (child != null && child.isAlive) {
                     child.destroyForcibly()
                     check(child.waitFor(2, TimeUnit.SECONDS)) { "Speech process did not stop" }
                 }
             }
+            // IO 等待期间可能已启动新引擎；旧失败只能结束自身等待，不能回写新会话。
+            if (closed || generation != shutdownGeneration || process != null ||
+                termination !== pendingTermination || pauseCheckpoint !== checkpoint
+            ) throw failure
             listener?.onInterrupted(false)
             listener?.onInitializationFailed(ReadingStrings.ttsInitFailed)
             throw failure

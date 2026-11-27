@@ -279,7 +279,7 @@ fun WritePinScreen(destination: WritePin = WritePin()) {
             runCatching {
                 val payload = buildPinContentPayload(draft.title.trim(), compilePinMarkdown(draft.content), draft.images)
                 val xsrf = environment.authenticatedCookies()["_xsrf"]
-                check(accountClient.accountStore.usesBrowserSession && accountClient.load().login || xsrf != null) {
+                check(account.usesBrowserSession && accountClient.load().login || xsrf != null) {
                     if (publish) ContentStrings.pinPublishXsrfMissing else ContentStrings.pinSaveXsrfMissing
                 }
                 if (account.client !== accountClient) return@launch

@@ -29,7 +29,7 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
     private var targets: [(MPRemoteCommand, Any)] = []
     private var hasSession = false
     private var playing = false
-    private var pendingPause: String?
+    private var pendingPause: (utterance: AVSpeechUtterance?, request: String)?
 
     override init() {
         super.init()
@@ -62,8 +62,8 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
             active = (utterance, id)
             synthesizer.speak(utterance)
         case "pause":
-            pendingPause = message["request"] as? String
-            if active == nil || synthesizer.isPaused || !synthesizer.isSpeaking {
+            pendingPause = (message["request"] as? String).map { (active?.0, $0) }
+            if synthesizer.isPaused || !synthesizer.isSpeaking {
                 acknowledgePause()
             } else if !synthesizer.pauseSpeaking(at: .immediate) {
                 fail("Speech could not be paused", id: active?.1 ?? "")
@@ -73,7 +73,7 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
                 fail("Speech could not be resumed", id: active?.1 ?? "")
             }
         case "speed": speed = Float(message["speed"] as? Double ?? 1)
-        case "stop": stop(); acknowledgePause()
+        case "stop": stop()
         case "metadata": publish(message)
         default: fail("Unknown speech command")
         }
@@ -84,16 +84,27 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func stop() {
+        let stoppedId = active?.1 ?? ""
         active = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        let accepted = synthesizer.stopSpeaking(at: .immediate)
+        if !synthesizer.isSpeaking {
+            acknowledgePause()
+        } else if !accepted {
+            fail("Speech could not be stopped", id: stoppedId)
+        }
     }
 
     private func acknowledgePause() {
-        if let request = pendingPause { emit(["event": "ack", "request": request]); pendingPause = nil }
+        if let pending = pendingPause { emit(["event": "ack", "request": pending.request]); pendingPause = nil }
     }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
-        guard let (current, _) = active, current === utterance else { return }
+
+    private func confirmSuspended(_ utterance: AVSpeechUtterance) {
+        guard let pending = pendingPause, pending.utterance === utterance else { return }
         acknowledgePause()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
+        confirmSuspended(utterance)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
@@ -101,12 +112,13 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
         emit(["event": "start", "id": id])
     }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        confirmSuspended(utterance)
         guard let (current, id) = active, current === utterance else { return }
         active = nil
-        acknowledgePause()
         emit(["event": "end", "id": id])
     }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        confirmSuspended(utterance)
         guard let (current, id) = active, current === utterance else { return }
         active = nil
         fail("Speech was cancelled by the system", id: id)

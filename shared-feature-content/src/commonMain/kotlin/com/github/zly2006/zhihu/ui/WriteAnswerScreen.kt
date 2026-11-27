@@ -199,7 +199,7 @@ fun WriteAnswerScreen(
         if (cached != null) return cached
         if (account.client !== accountClient) throw kotlinx.coroutines.CancellationException("账号已切换")
         val element = accountClient.withAuthenticatedClient { client, cookies ->
-            check(if (accountClient.accountStore.usesBrowserSession) accountClient.load().login else !cookies["d_c0"].isNullOrBlank()) { ContentStrings.existingAnswerLoginRequired }
+            check(if (account.usesBrowserSession) accountClient.load().login else !cookies["d_c0"].isNullOrBlank()) { ContentStrings.existingAnswerLoginRequired }
             accountClient
                 .get("https://api.zhihu.com/questions/${destination.questionId}") {
                     url.parameters["include"] = "relationship,relationship.my_answer"
@@ -281,7 +281,7 @@ fun WriteAnswerScreen(
                 val answerId = ensureAnswerId()
                 val client = accountClient.httpClient()
                 val cookies = accountClient.load().cookies
-                val browserSession = accountClient.accountStore.usesBrowserSession
+                val browserSession = account.usesBrowserSession
                 val xsrf = cookies["_xsrf"]
                 check(browserSession && accountClient.load().login || xsrf != null) { ContentStrings.answerDraftXsrfMissing }
                 client
@@ -307,7 +307,7 @@ fun WriteAnswerScreen(
                                 ),
                             ),
                         )
-                        if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
+                        if (!account.usesBrowserSession) signZhihuFetchRequest(cookies)
                     }.raiseForStatus()
                 currentCoroutineContext().ensureActive()
                 if (account.client !== accountClient) throw kotlinx.coroutines.CancellationException("账号已切换")
@@ -333,7 +333,7 @@ fun WriteAnswerScreen(
                                     ),
                                 ),
                             )
-                            if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
+                            if (!account.usesBrowserSession) signZhihuFetchRequest(cookies)
                         }.raiseForStatus()
                         .json<DataHolder.ContentPublishResponse>()
                     if (response.message != "success") {

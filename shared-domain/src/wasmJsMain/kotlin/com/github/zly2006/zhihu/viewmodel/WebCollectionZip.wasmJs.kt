@@ -156,4 +156,55 @@ private external interface WebCollectionZip : JsAny {
                     // Zip retains its input metadata until end(); do not retain a Deflate buffer for every completed article.
                     const metadata = {filename: name, crc: 0, size: 0, compression: compressor.compression, flag: compressor.flag};
                     zip.add(metadata);
-                    compressor.ondata = (error, bytes, fin
+                    compressor.ondata = (error, bytes, final) => {
+                        if (final) { metadata.crc = compressor.crc; metadata.size = compressor.size; }
+                        metadata.ondata(error, bytes, final);
+                    };
+                    for (let start = 0; start < html.length;) {
+                        signal.throwIfAborted();
+                        let end = Math.min(start + 65536, html.length);
+                        const last = html.charCodeAt(end - 1);
+                        if (end < html.length && last >= 0xd800 && last <= 0xdbff) end--;
+                        compressor.push(encoder.encode(html.slice(start, end)), end === html.length);
+                        if (failure) throw failure;
+                        start = end;
+                        if (start < html.length) await runtime.wait(new Promise(resolve => setTimeout(resolve, 0)), signal);
+                    }
+                    if (!html.length) compressor.push(new Uint8Array(0), true);
+                    if (failure) throw failure;
+                    entries++;
+                    done('');
+                } catch (error) {
+                    close();
+                    done(error && error.message === 'size' ? t('ZIP 超出浏览器安全归档预算；未下载不完整文件。',
+                        'The ZIP exceeds the safe browser archive budget. No incomplete file was downloaded.') :
+                        t('ZIP 压缩组件或条目写入失败；未下载不完整文件。', 'ZIP compression or entry writing failed. No incomplete file was downloaded.'));
+                }
+            })();
+        };
+        const deliver = (name, includeImages, linked, isActive, done) => {
+            const panel = runtime.panel(language, control, 'zip', isActive);
+            (async () => {
+                try {
+                    signal.throwIfAborted();
+                    zip.end();
+                    if (failure || !entries || !finished || !size) throw new Error('encode');
+                    zip.terminate(); zip = null;
+                    const blob = new Blob(parts, {type: 'application/zip'});
+                    parts.length = 0;
+                    const note = !includeImages ? t('按所选设置，文中图片保留在线链接。', 'As selected, images are kept as online links.') :
+                        linked ? t('仍需联网的图片链接：', 'Image links that still require internet: ') + linked : '';
+                    panel.ready(blob, name, note);
+                    const result = await panel.result;
+                    done(result.cancelled ? 0 : 1, result.message);
+                } catch {
+                    if (signal.aborted) done(0, '');
+                    else done(-1, t('ZIP 未能完整生成，未发起下载。', 'The ZIP could not be finalized. No download was requested.'));
+                } finally { panel.dispose(); }
+            })();
+            return {abort: close};
+        };
+        return {add, deliver, close};
+    }""",
+)
+private external fun createWebCollectionZip(runtime: JsAny, language: String): WebCollectionZip

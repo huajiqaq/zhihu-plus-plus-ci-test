@@ -185,7 +185,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
     suspend fun submit(publish: Boolean, silent: Boolean = false) {
         saveMutex.withLock {
             if (isSubmitting || isUploadingImage || !editorAvailable) return@withLock
-            if (accountClient.accountStore.usesBrowserSession && browserCreateUncertain && articleId == null) {
+            if (account.usesBrowserSession && browserCreateUncertain && articleId == null) {
                 persistDraft()
                 saveStatus = { "上次创建结果未确认，已暂停云端自动创建；本地草稿保留，请先核对知乎草稿。" }
                 if (!silent) errorMessage = saveStatus()
@@ -200,7 +200,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
             if (silent && snapshot == lastSaved) return@withLock
             if (account.client !== accountClient) return@withLock
             persistDraft()
-            if (if (accountClient.accountStore.usesBrowserSession) !accountClient.load().login else accountClient.load().cookies["z_c0"].isNullOrBlank()) {
+            if (if (account.usesBrowserSession) !accountClient.load().login else accountClient.load().cookies["z_c0"].isNullOrBlank()) {
                 if (!silent) errorMessage = ContentStrings.articleSaveLoginRequired
                 return@withLock
             }
@@ -227,7 +227,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
                     val body = writeArticleScreenDraftRequestBody(snapshot.first, html, currentId)
 
                     /** /articles/write 对 Web UA 返回 403，草稿请求需保留已验证的 Android 编辑器环境。 */
-                    if (accountClient.accountStore.usesBrowserSession && currentId == null) {
+                    if (account.usesBrowserSession && currentId == null) {
                         // 请求发出前持久化，关闭页面、取消和断网都不会让下一次自动保存重复新建。
                         browserCreateUncertain = true
                         persistDraft()
@@ -242,7 +242,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
                                 cookies["_xsrf"]?.let { header("x-xsrftoken", it) }
                                 contentType(ContentType.Application.FormUrlEncoded)
                                 setBody(body)
-                                if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
+                                if (!account.usesBrowserSession) signZhihuFetchRequest(cookies)
                             }.raiseForStatus()
                             .json<ArticleEditorDraft>()
                     }
@@ -265,7 +265,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
                                 setBody(
                                     writeArticleScreenPublishRequestBody(snapshot.first, html),
                                 )
-                                if (!accountClient.accountStore.usesBrowserSession) signZhihuFetchRequest(cookies)
+                                if (!account.usesBrowserSession) signZhihuFetchRequest(cookies)
                             }.raiseForStatus()
                             .json<ArticleEditorDraft>()
                         currentCoroutineContext().ensureActive()
@@ -281,7 +281,7 @@ fun WriteArticleScreen(destination: WriteArticle) {
                 throw error
             } catch (error: Exception) {
                 if (account.client !== accountClient) return@withLock
-                if (accountClient.accountStore.usesBrowserSession && articleId == null) {
+                if (account.usesBrowserSession && articleId == null) {
                     if (error is BrowserBusinessRequestRejected || error is HttpStatusException && error.status.value in 400..499) {
                         browserCreateUncertain = false
                     }

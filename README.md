@@ -35,7 +35,23 @@ Lite 不包含离线推理框架，安装包更小；Full 包含 ONNX 离线推�
 
 [在电脑打开：浏览器扩展使用说明](misc/chrome-open-on-pc/README.md)
 
-桌面版提供 Windows MSI 安装包与 Linux AppImage（均内置 Java 运行时，下载安装即可使用，无需另外安装 Java），macOS 提供 arm64 原生应用。
+## 平台能力
+
+下表说明当前源码实现与构建入口，不代表已发布对应安装包或通过运行验收；平台权限、浏览器及服务端条件仍须满足。
+
+| 平台 | 宿主与包型 | 主要能力与运行前提 |
+| --- | --- | --- |
+| Android | 原生 APK，Lite / Full | 共享阅读、互动与创作，系统朗读、录音、通知及文件导出；离线语义过滤仅 Full |
+| Windows | x64 JVM，MSI / unsigned MSIX | 朗读、音频、通知、导出及文件分享；MSI 安装时注册通知，MSIX 另需签名 |
+| Linux | x64 JVM，AppImage | 音频、导出和用户会话 D-Bus 通知；朗读需 Speech Dispatcher 与已配置的语音后端 |
+| macOS | arm64 原生 `.app`；另有可构建的 JVM `.app` | 系统语音、录音、通知、文件导出与分享，需相应系统权限 |
+| [iOS](iosApp/README.md) | 原生 arm64 设备及模拟器宿主 | 系统朗读、AAC 录音、Photos / Files 与附件分享；unsigned IPA 不能直接安装，需签名 |
+| [Web](webApp/README.md) | Kotlin/Wasm Beta，完整静态站点 | 具名油猴桥授权业务，HTML / 长图 / 带评论图 / 集合 ZIP、文件分享、朗读和录音；需现代浏览器、权限与跨域条件 |
+
+- Windows MSI、Linux AppImage 和 macOS JVM 包内置 Java 运行时，用户无需另装 Java。Windows/Linux 的原生 UI 与依赖链尚无完整目标，继续使用 JVM 宿主，不以零散原生库替代。
+- 提椠引擎仅有 Android/JVM 制品；HRM 有 Web 和 Apple 制品。Web/iOS 复用共享阅读能力，不要求不存在的平台引擎。
+- Linux 需要可用音频服务和用户会话 D-Bus；AppImage 内含朗读客户端库，但不内置 Speech Dispatcher 服务及语音后端（例如 `speech-dispatcher-espeak-ng`）。Linux 没有跨桌面统一系统分享选择器，下载、保存或打开文件不等同于系统分享。
+- Web 通知使用仅负责通知与点击的 Service Worker，没有离线 `fetch` 缓存或关页后 Push；Web/iOS 后台朗读、录音与轮询仍受宿主生命周期限制。AIGC 标记默认关闭，服务端 CORS 源码不等于线上已部署。
 
 ## 功能
 
@@ -126,14 +142,31 @@ Lite 不包含离线推理框架，安装包更小；Full 包含 ONNX 离线推�
 
 ## 开发构建
 
-构建需预装可被 Gradle 发现的 JDK 21；[Daemon 配置](gradle/gradle-daemon-jvm.properties)固定主版本，不限制厂商、不配置自动下载。打包另需 Python 3.11+、Git 和可用的上游输入。首次构建新的提椠版本时，先按[上游补丁维护](docs/upstream-dependency-patches.md#构建入口)配置 `ZHIHU_TIQIAN_TOOLCHAIN`。打包任务会生成引擎和字体并重放必要补丁；HRM Markdown 直接使用官方 Maven 构件。
+构建需预装可被 Gradle 发现的 JDK 21；[Daemon 配置](gradle/gradle-daemon-jvm.properties)固定主版本，不限制厂商、不配置自动下载。打包另需 Python 3.11+、Git 和可用的上游输入。Android 需项目指定的 SDK，Full 另需 NDK 与 Rust 工具链；Web 使用 Node.js 24（含 npm），Apple 目标需 macOS 与兼容的 Xcode。具体工具版本以[构建工作流](.github/workflows/other-branches-test.yml)为准。
 
-```bash
-./gradlew :app:assembleLiteDebug
-./gradlew :desktopApp:packageReleaseUberJarForCurrentOS
-```
+首次构建新的提椠版本时，先按[上游补丁维护](docs/upstream-dependency-patches.md#构建入口)配置 `ZHIHU_TIQIAN_TOOLCHAIN`。相关任务生成引擎、字体并重放必要补丁；HRM 直接使用官方 Maven 构件。Web 不使用提椠，按[Web 构建说明](webApp/README.md#启动)关闭上游补丁准备。离线只能复用已准备且校验完整的同版本输入；缺失、损坏或补丁冲突都会失败，缓存与生成产物不提交。
 
-离线只能复用已成功准备且校验完整的同版本输入；缺失、损坏或补丁冲突都会失败。缓存与生成产物不提交。
+### 本地入口
+
+在仓库根目录执行，Windows 将 `./gradlew` 换为 `gradlew.bat`；桌面包在对应操作系统上构建。
+
+| 目标 | 入口 |
+| --- | --- |
+| Android Lite | `./gradlew :app:assembleLiteDebug -PzhihuAndroidVariant=lite` |
+| Android Full | `./gradlew :app:assembleFullDebug -PzhihuAndroidVariant=full`；Full/Lite [分开构建](docs/kmp-android-variants.md) |
+| JVM 桌面应用目录 | `./gradlew :desktopApp:createDistributable`；Windows MSI 输入使用 `:desktopApp:createReleaseDistributable` |
+| macOS 原生 Debug 应用 | `./gradlew :macosApp:packageDebugMacosApp` |
+| Web 开发服务器 / 静态分发 | [启动与生产构建](webApp/README.md#启动) |
+| iOS 设备 / 模拟器 | [Xcode 工程与构建命令](iosApp/README.md#构建) |
+
+### 打包与纯构建 CI
+
+- **Windows MSI**：使用 [.github/scripts/package-windows-msi.ps1](.github/scripts/package-windows-msi.ps1)，传入 `-AppImage` 和新的 `-OutputDirectory`。需完整 JDK 21 与 WiX 3；脚本基于该 JDK 的官方 `jpackage` 模板生成 per-user 安装包，并纳入通知注册与开始菜单入口。普通 `packageMsi` 不能代替此注册流程。MSIX 使用 [package-msix.ps1](desktopApp/windows/package-msix.ps1)，Build Check 只产出 unsigned 包，不创建或信任证书。
+- **Linux AppImage**：使用 [.github/scripts/package-linux-appimage.py](.github/scripts/package-linux-appimage.py)，传入 `--app-image`、`--icon` 和新的 `--output`。脚本打包内置 JRE 的应用目录及朗读客户端依赖，保留许可证，不安装或启动宿主的语音服务。
+- **Apple**：macOS 原生与 JVM 应用分别归档；JVM CI 包只有 ad-hoc 签名，不代表已公证。iOS 设备包为 unsigned IPA，模拟器包不是设备安装包。
+- **Web**：分发完整静态目录、字体、按需编解码器及第三方许可证；站点部署与编译分开，见 [Web 分发说明](webApp/README.md#生产构建与-github-pages)。
+
+在 Actions 手动运行 **Build Check**，选择 `all` 或所需目标；[目标与职责](docs/testing-maintenance.md#手动构建与打包)说明了各包型。该流程仅构建、检查归档并上传 Actions 制品，不执行回归或发布 Release / Pages；既有 PR 门禁不因此取消。构建与运行结论必须以各任务终态和实际验收为准。
 
 ## 参与开发
 

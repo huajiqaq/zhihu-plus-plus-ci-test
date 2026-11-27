@@ -28,6 +28,8 @@ import com.github.zly2006.zhihu.platform.webImageRuntime
 import com.github.zly2006.zhihu.util.buildArticleExportFileName
 import com.github.zly2006.zhihu.util.buildArticleExportHtml
 import kotlin.js.JsAny
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 
 internal suspend fun exportWebArticleImage(
     content: DataHolder.Content,
@@ -58,12 +60,15 @@ internal suspend fun exportWebArticleImage(
             "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data: blob:; " +
                 "script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self' about:",
         )
+    ensureExportAccountActive()
+    val job = currentCoroutineContext().job
     return awaitWebImageOperation { done ->
         renderWebArticleImage(
             runtime = webImageRuntime,
             html = document.outerHtml(),
             fileName = buildArticleExportFileName(content, "png"),
             language = AppLocale.languageTag,
+            isActive = { job.isActive },
             done = done,
         )
     }
@@ -71,10 +76,10 @@ internal suspend fun exportWebArticleImage(
 
 /** 分条 Canvas 绘制及连续 zlib/IDAT 编码；从未创建正文全高 Canvas，也不把长图悄悄拆成多张。 */
 @JsFun(
-    """(runtime, html, fileName, language, done) => {
+    """(runtime, html, fileName, language, isActive, done) => {
         const controller = new AbortController();
         const signal = controller.signal;
-        const panel = runtime.panel(language, controller);
+        const panel = runtime.panel(language, controller, 'image', isActive);
         const t = (zh, en) => runtime.text(language, zh, en);
         let frame;
         let writer;
@@ -427,4 +432,11 @@ internal suspend fun exportWebArticleImage(
         return {abort: () => controller.abort()};
     }""",
 )
-private external fun renderWebArticleImage(runtime: JsAny, html: String, fileName: String, language: String, done: (Int, String) -> Unit): WebImageOperation
+private external fun renderWebArticleImage(
+    runtime: JsAny,
+    html: String,
+    fileName: String,
+    language: String,
+    isActive: () -> Boolean,
+    done: (Int, String) -> Unit,
+): WebImageOperation

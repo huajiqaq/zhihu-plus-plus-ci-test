@@ -1217,7 +1217,7 @@
                 const proof = await request(ME, 'GET', {}, '', website.header);
                 check(proof.status === 200 && profileId(JSON.parse(proof.body)) === owner);
                 const api = await businessCookies(API); check(live());
-                const apiProof = await request(HISTORY_SELF, 'GET', {Cookie: api.header});
+                const apiProof = await request(HISTORY_SELF, 'GET', {}, '', api.header);
                 check(apiProof.status === 200 && profileId(JSON.parse(apiProof.body)) === owner);
                 const signed = async (url, method, body = '', contentType = 'application/json', profile = 'web') => {
                     const target = new URL(url); check([WWW, API, LENS].includes(target.origin));
@@ -1225,7 +1225,7 @@
                     if (target.origin === LENS) check(snapshot.identity === api.identity);
                     check(live() && snapshot.dc0 && (method === 'GET' || snapshot.xsrf));
                     const zse93 = profile === 'message' ? '101_1_1.0' : '101_3_3.0';
-                    const headers = {Cookie: snapshot.header, Accept: 'application/json', 'x-requested-with': 'fetch',
+                    const headers = {Accept: 'application/json', 'x-requested-with': 'fetch',
                         'x-zse-93': zse93, 'x-zse-96': zseSign([zse93, target.pathname + target.search, snapshot.dc0, body].filter(x => x !== '').join('+'))};
                     if (snapshot.xsrf) headers['x-xsrftoken'] = snapshot.xsrf;
                     if (profile === 'uploadVoice') headers['X-Upload-Conent-Type'] = 'audio/mp4';
@@ -1236,7 +1236,7 @@
                     if (profile === 'editor') { headers['User-Agent'] = 'com.zhihu.android/Futureve/11.12.0 Mozilla/5.0 (Linux; Android 15)'; headers['x-api-version'] = '3.0.89'; }
                     else if (profile === 'voice') { headers['User-Agent'] = 'com.zhihu.android/Futureve/11.12.0 Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Mobile Safari/537.36'; headers['x-api-version'] = '3.1.8'; headers['x-app-version'] = '11.12.0'; headers['x-app-za'] = 'OS=Android&Release=15&VersionName=11.12.0&VersionCode=41208&Product=com.zhihu.android&DeviceType=AndroidPhone'; }
                     else if (profile === 'mobile' || profile === 'message') { headers['User-Agent'] = 'com.zhihu.android/Futureve/10.61.0 Mozilla/5.0 (Linux; Android 12; sdk_gphone64_arm64 Build/SE1A.220630.001.A1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/57.0.1000.10 Mobile Safari/537.36'; headers['x-api-version'] = '3.1.8'; headers['x-app-version'] = '10.61.0'; headers['x-app-za'] = 'OS=Android&Release=12&Model=sdk_gphone64_arm64&VersionName=10.61.0&VersionCode=26107&Product=com.zhihu.android&Width=1440&Height=2952&Installer=%E7%81%B0%E5%BA%A6&DeviceType=AndroidPhone&Brand=google'; }
-                    const response = await request(url, method, headers, body);
+                    const response = await request(url, method, headers, body, snapshot.header);
                     const challengeUrl = challengeFromBody(response.status, response.body);
                     if (challengeUrl) { recordChallenge(challengeUrl); if (!mutationSubmitted) throw new Error('challenge'); throw new Error('unavailable'); }
                     return response;
@@ -1244,6 +1244,15 @@
                 const response = upload ? await businessUpload(data, signed, request, live) : await signed(destination.url, destination.method, destination.body, destination.contentType, destination.profile);
                 check(live());
                 const safeBody = businessResponse(response.body);
+                if (destination.scope === 'private' && response.status === 200 && safeBody) {
+                    const paging = JSON.parse(safeBody).paging;
+                    if (paging?.next) {
+                        const next = new URL(paging.next), current = new URL(destination.url);
+                        if (next.protocol === 'http:' && !next.port) next.protocol = 'https:';
+                        check(next.origin === current.origin && next.pathname === current.pathname && !next.username && !next.password && !next.hash);
+                        businessDestination(data.op, data.id, parseQuery(next.search.slice(1)), '');
+                    }
+                }
                 if (data.op === 'answerDraft-GET' && response.status === 200) {
                     const settings = JSON.parse(safeBody).settings;
                     if (settings && typeof settings === 'object' && !Array.isArray(settings)) {

@@ -194,37 +194,38 @@ class CollectionContentViewModel(
             )
 
             try {
-                val items = ensureAllCollectionItemsLoaded(environment)
-                if (items.isEmpty()) {
-                    exportDialogState = CollectionHtmlExportDialogState(
-                        phase = CollectionExportPhase.Empty,
-                        totalCount = 0,
-                        processedCount = 0,
-                        successCount = 0,
-                        skippedCount = 0,
-                        failedCount = 0,
-                        isCompleted = true,
-                    )
-                    return@launch
-                }
-
-                val exportTitle = title
-                val result = withExportAccount(environment) { environment.exportCollectionItemsToHtmlZip(
-                    collectionTitle = exportTitle,
-                    items = items,
-                    includeImages = includeImages,
-                    onProgress = { progress ->
+                val result = withExportAccount(environment) {
+                    val items = ensureAllCollectionItemsLoaded(environment)
+                    if (items.isEmpty()) {
                         exportDialogState = CollectionHtmlExportDialogState(
-                            phase = CollectionExportPhase.Exporting,
-                            totalCount = progress.totalCount,
-                            processedCount = progress.processedCount,
-                            successCount = progress.successCount,
-                            skippedCount = progress.skippedCount,
-                            failedCount = progress.failedCount,
-                            currentTitle = progress.currentTitle,
+                            phase = CollectionExportPhase.Empty,
+                            totalCount = 0,
+                            processedCount = 0,
+                            successCount = 0,
+                            skippedCount = 0,
+                            failedCount = 0,
+                            isCompleted = true,
                         )
-                    },
-                ) }
+                        return@withExportAccount null
+                    }
+                    ensureExportAccountActive()
+                    environment.exportCollectionItemsToHtmlZip(
+                        collectionTitle = title,
+                        items = items,
+                        includeImages = includeImages,
+                        onProgress = { progress ->
+                            exportDialogState = CollectionHtmlExportDialogState(
+                                phase = CollectionExportPhase.Exporting,
+                                totalCount = progress.totalCount,
+                                processedCount = progress.processedCount,
+                                successCount = progress.successCount,
+                                skippedCount = progress.skippedCount,
+                                failedCount = progress.failedCount,
+                                currentTitle = progress.currentTitle,
+                            )
+                        },
+                    )
+                } ?: return@launch
                 if (result.delivery == ArticleExportResult.Cancelled) {
                     exportDialogState = null
                     return@launch
@@ -277,7 +278,7 @@ class CollectionContentViewModel(
 
             val pagingAdvanced = hasPagingProgress(beforePaging, lastPaging)
             val itemCountAdvanced = allData.size > beforeCount
-            check(isEnd || pagingAdvanced || itemCountAdvanced) { errorText ?: DomainStrings.exportFailed }
+            check(isEnd || pagingAdvanced || itemCountAdvanced) { errorText?.invoke() ?: DomainStrings.exportFailed }
             if (isEnd) break
         }
 

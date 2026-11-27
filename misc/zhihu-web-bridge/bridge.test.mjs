@@ -146,7 +146,8 @@ async function proveBusiness(h, pending, index) {
     const website = await h.callAt(index, pending);
     assert.equal(website.details.url, me);
     assert.equal(website.details.anonymous, true);
-    assert.match(website.details.headers.Cookie, /z_c0=fixture-z_c0/u);
+    assert.match(website.details.cookie, /z_c0=fixture-z_c0/u);
+    assert.equal(website.details.headers.Cookie, undefined);
     website.load(profileA);
     const api = await h.callAt(index + 1, pending);
     assert.equal(api.details.url, apiSelf);
@@ -173,6 +174,8 @@ test('business writes require their own grant and never accept URL or header for
     assert.equal(write.details.method, 'POST');
     assert.equal(write.details.data, '{"type":"up"}');
     assert.equal(write.details.anonymous, true);
+    assert.match(write.details.cookie, /z_c0=fixture-z_c0/u);
+    assert.equal(write.details.headers.Cookie, undefined);
     assert.equal(write.details.headers['x-xsrftoken'], 'fixture-_xsrf');
     assert.match(write.details.headers['x-zse-96'], /^2[.]0_/u);
     write.load('{"voteup_count":3}');

@@ -297,7 +297,7 @@ private external fun deliverWebImage(runtime: JsAny, source: String, share: Bool
             } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
         };
         // 原生文件交付面板提供新的用户手势，异步取图后不能假定 Web Share 仍有 transient activation。
-        const panel = (language, controller, kind = 'image') => {
+        const panel = (language, controller, kind = 'image', isActive = () => true) => {
             const archive = kind === 'zip';
             const t = (zh, en) => text(language, zh, en);
             const previousFocus = document.activeElement;
@@ -354,6 +354,7 @@ private external fun deliverWebImage(runtime: JsAny, source: String, share: Bool
                 cancel.textContent = t('关闭', 'Close');
                 const suffix = warning ? '\n' + warning : '';
                 save.onclick = () => {
+                    if (!isActive()) { controller.abort(); return; }
                     if (settled || controller.signal.aborted) return;
                     try {
                         download(name, blob);
@@ -361,6 +362,7 @@ private external fun deliverWebImage(runtime: JsAny, source: String, share: Bool
                     } catch { status.textContent = t('无法发起下载，请重试。', 'The download could not be started. Please retry.'); }
                 };
                 share.onclick = () => {
+                    if (!isActive()) { controller.abort(); return; }
                     if (settled || controller.signal.aborted || !canShare) return;
                     save.disabled = share.disabled = true;
                     // share() 必须在本次 click 内调用，前面不能再 await 文件读取。

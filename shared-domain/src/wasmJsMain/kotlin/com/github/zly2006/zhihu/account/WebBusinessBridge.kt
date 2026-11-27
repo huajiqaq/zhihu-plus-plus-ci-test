@@ -133,7 +133,7 @@ suspend fun ZhihuAccountClient.requestBrowserBusiness(
                 } else if (kind == "uncertain") {
                     continuation.resumeWithException(BrowserMutationUncertain())
                 } else if (kind == "challenge") {
-                    ownerVerificationForBusiness()
+                    this@requestBrowserBusiness.ownerVerificationForBusiness()
                     continuation.resumeWithException(BrowserVerificationRequired())
                 } else if (kind == "cancelled") {
                     continuation.cancel(CancellationException("浏览器请求已取消；已提交写入不会自动重试"))
@@ -175,6 +175,9 @@ private external fun makeBusinessBytes(size: Int, at: (Int) -> Int): BusinessByt
         };
         if (!trusted()) { done('denied', 0, ''); return {abort() {}}; }
         const {port1, port2} = new MessageChannel();
+        const mutation = ['vote', 'commentSend', 'voiceCommentSend', 'commentDelete', 'collectionCreate', 'collectionDelete', 'pollVote', 'emojiWrite',
+            'publish', 'pinDraft', 'pinTopicSuggest', 'questionCreate', 'articleCreate', 'historyWrite', 'historyAdd', 'recentFollowRead',
+            'notificationReadAll', 'messageSend', 'uploadImage', 'uploadVoice'].includes(op) || /-(POST|PUT|DELETE)$/.test(op);
         let settled = false, accepted = false, submitted = false, timer;
         const finish = (kind, status = 0, text = '') => {
             if (settled) return;
@@ -187,11 +190,19 @@ private external fun makeBusinessBytes(size: Int, at: (Int) -> Int): BusinessByt
             port1.close();
             done(kind, status, text);
         };
-        const cancel = () => { if (!settled) { port1.postMessage('cancel'); finish(submitted ? 'uncertain' : 'cancelled'); } };
+        const cancel = () => {
+            if (!settled) {
+                // 端口断开时可能来不及收到已提交信号；仅写请求保守报告未知，不伪称未发出。
+                if (accepted && mutation) submitted = true;
+                port1.postMessage('cancel'); finish(submitted ? 'uncertain' : 'cancelled');
+            }
+        };
         window.addEventListener('pagehide', cancel);
         timer = setTimeout(() => finish('missing'), 1200);
         port1.onmessageerror = cancel;
         port1.onmessage = ({data}) => {
+            // 提交信号可能在 pathname 改变前已排队；先记录它，再处理入口失信。
+            if (accepted && data?.kind === 'submitted' && Object.keys(data).length === 1) submitted = true;
             if (!trusted()) return cancel();
             if (!accepted && data?.kind === 'accepted' && Object.keys(data).length === 1) {
                 accepted = true;

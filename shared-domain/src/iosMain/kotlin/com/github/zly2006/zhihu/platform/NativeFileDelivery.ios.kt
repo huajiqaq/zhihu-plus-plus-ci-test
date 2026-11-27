@@ -149,6 +149,7 @@ private class IosFileDelivery(private val host: UIViewController) : NativeFileDe
         ensureExportAccountActive()
         // PhotoKit 没有撤销进行中写入的 API；等待其读取完源文件再允许任务清理。
         val result = withContext(NonCancellable) {
+            ensureExportAccountActive()
             suspendCancellableCoroutine<ArticleExportResult> { continuation ->
                 PHPhotoLibrary.sharedPhotoLibrary().performChanges({
                     PHAssetChangeRequest.creationRequestForAssetFromImageAtFileURL(NSURL.fileURLWithPath(filePath))
