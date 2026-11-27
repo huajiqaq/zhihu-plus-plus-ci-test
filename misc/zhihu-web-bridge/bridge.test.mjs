@@ -224,6 +224,15 @@ test('a sent non-idempotent create that loses its response is uncertain, not saf
     assert.equal(h.calls.length, index + 3, 'the bridge does not retry a write');
 });
 
+test('a submitted write remains uncertain after the entry path changes', async () => {
+    const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizeCreation');
+    const index = h.calls.length, pending = h.business('articleCreate', '', 'title=x&content=y&copyright=public');
+    const write = await proveBusiness(h, pending, index);
+    h.navigate(pages + 'other/');
+    write.load('{"id":42}');
+    assert.equal((await pending.result).kind, 'uncertain');
+});
+
 test('a failed media upload cannot disclose its temporary credentials', async () => {
     const h = fixture({cookies: syntheticBusinessCookies()}); await verifyProfile(h); await grantBusiness(h, 'authorizeCreation');
     const index = h.calls.length, pending = h.business('uploadVoice', '', '{"mime":"audio/mp4","durationMs":100}', '', new ArrayBuffer(16));

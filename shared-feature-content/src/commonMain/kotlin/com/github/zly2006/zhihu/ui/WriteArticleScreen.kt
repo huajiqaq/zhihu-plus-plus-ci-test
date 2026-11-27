@@ -348,13 +348,16 @@ fun WriteArticleScreen(destination: WriteArticle) {
             title = "处理未确认的创建",
             summary = "上次请求可能已经创建了知乎草稿。请先到知乎核对；仅在确认未创建，或明确接受另建一个草稿时继续。此处不会自动重发。",
             confirmText = "我已核对，允许后续另建",
+            confirmEnabled = !isSaving && !isSubmitting,
             dismissText = "保留暂停",
             onDismissRequest = { confirmNewDraft = false },
             onConfirm = {
-                browserCreateUncertain = false
-                confirmNewDraft = false
-                persistDraft()
-                saveStatus = { ContentStrings.draftSavedLocally }
+                if (!isSaving && !isSubmitting) {
+                    browserCreateUncertain = false
+                    confirmNewDraft = false
+                    persistDraft()
+                    saveStatus = { ContentStrings.draftSavedLocally }
+                }
             },
         )
     }
@@ -385,7 +388,11 @@ fun WriteArticleScreen(destination: WriteArticle) {
                 .padding(horizontal = AppDimens.PageHorizontalPadding, vertical = AppDimens.Space12),
         ) {
             if (browserCreateUncertain && articleId == null) {
-                AppButton("已核对远端草稿，处理未确认的创建", onClick = { confirmNewDraft = true })
+                AppButton(
+                    "已核对远端草稿，处理未确认的创建",
+                    enabled = !isSaving && !isSubmitting,
+                    onClick = { if (!isSaving && !isSubmitting) confirmNewDraft = true },
+                )
             }
             WriteArticleScreenEditor(
                 title = title,

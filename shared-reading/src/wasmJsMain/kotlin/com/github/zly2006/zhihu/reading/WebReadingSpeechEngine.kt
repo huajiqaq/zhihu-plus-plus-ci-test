@@ -56,6 +56,7 @@ private class WebReadingSpeechEngine(private val scope: CoroutineScope) : Readin
     private suspend fun awaitSuspended() {
         val pending = suspension ?: return
         try { withTimeout(2000) { pending.second.await() } } catch (error: Exception) {
+            pending.second.completeExceptionally(error)
             if (suspension === pending) {
                 listener?.onInterrupted(false)
                 listener?.onInitializationFailed(ReadingStrings.ttsInitFailed)

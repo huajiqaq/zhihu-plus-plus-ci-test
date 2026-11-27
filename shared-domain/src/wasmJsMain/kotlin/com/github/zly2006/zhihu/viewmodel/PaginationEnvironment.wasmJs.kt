@@ -73,6 +73,7 @@ private class WebPaginationEnvironment(
     override suspend fun exportHtml(content: DataHolder.Content, includeAppAttribution: Boolean): ArticleExportResult {
         val (html, linkedImages) = buildWebExportHtml(loadWebExportTemplate(), content, includeAppAttribution, includeImages = true)
         val fileName = buildArticleExportFileName(content, "html")
+        ensureExportAccountActive()
         check(downloadHtml(fileName, html)) { DomainStrings.cannotCreateDownloadFile }
         return ArticleExportResult.Completed(
             if (linkedImages == 0) {

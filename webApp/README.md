@@ -9,7 +9,7 @@
 - 本地：<http://127.0.0.1:8080/>，或 `http://127.0.0.1:8080/index.html`。
 - GitHub Pages：<https://zly2006.github.io/zhihu-plus-plus/>，或 `https://zly2006.github.io/zhihu-plus-plus/index.html`；需先完成下述部署，源码构建本身不会发布网站。
 
-本地开发先安装 Node.js 22 或更新版本及其 npm，再在仓库根目录执行（Windows 使用 `gradlew.bat`）：
+本地开发使用 Node.js 24（含 npm）和 [JDK 21](../README.md#开发构建)，再在仓库根目录执行（Windows 使用 `gradlew.bat`）：
 
 ```sh
 ./gradlew -PzhihuUpstreamPatches=false -Pkotlin.daemon.jvmargs=-Xmx4g :webApp:wasmJsBrowserDevelopmentRun

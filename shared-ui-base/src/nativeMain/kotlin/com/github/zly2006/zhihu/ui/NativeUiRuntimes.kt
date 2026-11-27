@@ -32,7 +32,15 @@ import com.github.zly2006.zhihu.account.rememberZhihuAccountStore
 import com.github.zly2006.zhihu.i18n.ReaderStrings
 import com.github.zly2006.zhihu.navigation.Article
 import com.github.zly2006.zhihu.notification.NotificationSettingsStore
-import com.github.zly2006.zhihu.platform.appPrivateDirectory
+import com.github.zly2006.zhihu.platform.LocalNativeFileDelivery
+import com.github.zly2006.zhihu.platform.withNativeExportDirectory
+import com.github.zly2006.zhihu.viewmodel.ArticleExportResult
+import com.github.zly2006.zhihu.i18n.DomainStrings
+import kotlinx.coroutines.CancellationException
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.writeString
 import com.github.zly2006.zhihu.platform.nativeAppVersionName
 import com.github.zly2006.zhihu.platform.nativeBundledResourcePath
 import com.github.zly2006.zhihu.platform.nativeIsDesktop
@@ -178,31 +186,23 @@ actual val isLegacyWebViewSupported: Boolean = false
 @OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
 actual fun rememberBlocklistRuleExporter(): suspend () -> String {
     val database = remember { getContentFilterDatabase() }
+    val delivery = LocalNativeFileDelivery.current
     return {
+        val host = checkNotNull(delivery) { DomainStrings.exportHostUnavailable }
         val text = encodeBlocklistBackup(
             keywordDao = database.blockedKeywordDao(),
             userDao = database.blockedUserDao(),
             questionAuthorDao = database.blockedQuestionAuthorDao(),
             topicDao = database.blockedTopicDao(),
         )
-        val outputDirectory = appPrivateDirectory().toString()
-        val outputFile = "$outputDirectory/zhihupp_blocklist.json"
-        val fileManager = NSFileManager.defaultManager
-        if (!fileManager.fileExistsAtPath(outputDirectory)) {
-            fileManager.createDirectoryAtPath(
-                outputDirectory,
-                withIntermediateDirectories = true,
-                attributes = null,
-                error = null,
-            )
+        when (val result = withNativeExportDirectory { directory ->
+            val output = "$directory/zhihupp_blocklist.json"
+            SystemFileSystem.sink(Path(output)).buffered().use { it.writeString(text) }
+            host.saveFile(output, image = false)
+        }) {
+            is ArticleExportResult.Completed -> result.completionMessage
+            ArticleExportResult.Cancelled -> throw CancellationException("Blocklist export cancelled")
         }
-        val data = checkNotNull(
-            NSString.create(string = text).dataUsingEncoding(NSUTF8StringEncoding),
-        ) { ReaderStrings.exportEncodeFailed }
-        check(fileManager.createFileAtPath(outputFile, contents = data, attributes = null)) {
-            ReaderStrings.exportWriteFailed
-        }
-        ReaderStrings.exportedTo(outputFile)
     }
 }
 

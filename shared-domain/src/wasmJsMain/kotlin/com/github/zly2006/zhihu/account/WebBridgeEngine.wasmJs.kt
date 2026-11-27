@@ -247,6 +247,7 @@ suspend fun ZhihuAccountClient.requestBrowserBridgeStatus(): WebBridgeStatus = b
     val capabilities = data["capabilities"] as? JsonObject ?: invalid()
     val permission = data["permission"] as? JsonObject ?: invalid()
     if (capabilities.keys != setOf("read", "cookie", "readIssue", "cookieIssue") || permission.keys !in setOf(setOf("profile"), setOf("profile", "business"))) invalid()
+    if ("business" in permission && permission["business"] !is JsonArray) invalid()
     val business = (permission["business"] as? JsonArray)?.map {
         (it as? JsonPrimitive)?.takeIf { value -> value.isString && value.content in setOf("private", "interact", "create", "history") }?.content ?: invalid()
     }?.toSet().orEmpty()

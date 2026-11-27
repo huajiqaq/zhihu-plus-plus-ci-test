@@ -345,6 +345,7 @@ data class CollectionHtmlExportDialogState(
     val isCompleted: Boolean = false,
     private val failure: Exception? = null,
     val zipFilePath: String? = null,
+    val delivery: ArticleExportResult? = null,
 ) {
     val phaseText: String
         get() = when (phase) {
@@ -358,10 +359,14 @@ data class CollectionHtmlExportDialogState(
         get() = when (phase) {
             CollectionExportPhase.Empty -> DomainStrings.exportEmptyHint
             CollectionExportPhase.Failed -> failure?.message ?: DomainStrings.unknownError
-            CollectionExportPhase.Complete -> if (zipFilePath != null) {
-                DomainStrings.exportTotals(successCount, skippedCount, failedCount)
-            } else {
-                DomainStrings.exportNoArticles(skippedCount, failedCount)
+            CollectionExportPhase.Complete -> when (val delivered = delivery) {
+                is ArticleExportResult.Completed -> "${DomainStrings.exportTotals(successCount, skippedCount, failedCount)}\n${delivered.completionMessage}"
+                ArticleExportResult.Cancelled -> null
+                null -> if (zipFilePath != null) {
+                    DomainStrings.exportTotals(successCount, skippedCount, failedCount)
+                } else {
+                    DomainStrings.exportNoArticles(skippedCount, failedCount)
+                }
             }
             else -> null
         }

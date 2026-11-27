@@ -26,6 +26,7 @@ import com.github.zly2006.zhihu.platform.LocalNativeFileDelivery
 import com.github.zly2006.zhihu.platform.NativeFileDelivery
 import com.github.zly2006.zhihu.platform.exportNativeArticleHtml
 import com.github.zly2006.zhihu.platform.exportNativeArticleImage
+import com.github.zly2006.zhihu.platform.exportNativeCollection
 import com.github.zly2006.zhihu.platform.readNativeExportAsset
 import com.github.zly2006.zhihu.platform.requireNativeFileDelivery
 import com.github.zly2006.zhihu.notification.NotificationSettingsStore
@@ -50,6 +51,15 @@ class NativePaginationEnvironment(
     override fun setPlainTextClipboard(label: String, text: String) = copyNativePlainText(text)
 
     override fun loadExportAssetText(fileName: String): String = readNativeExportAsset(fileName)
+
+    override suspend fun exportCollectionItemsToHtmlZip(
+        collectionTitle: String,
+        items: List<CollectionItem>,
+        includeImages: Boolean,
+        onProgress: suspend (CollectionHtmlExportProgress) -> Unit,
+    ): CollectionHtmlExportResult = exportNativeCollection(
+        this, collectionTitle, items, includeImages, onProgress, requireNativeFileDelivery(fileDelivery),
+    )
 
     override suspend fun ensureImageExportPermission(): ArticleExportPermission =
         requireNativeFileDelivery(fileDelivery).ensureImagePermission()

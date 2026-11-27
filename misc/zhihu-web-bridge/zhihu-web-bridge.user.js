@@ -1185,10 +1185,12 @@
             if (received || settled) return stop('denied'); received = true;
             let epoch, owner;
             const live = () => !settled && trustedPage() && profileAllowed && verifiedId === owner && businessOwner === owner && businessEpoch === epoch;
-            const request = (url, method, headers = {}, body = '', anonymous = true) => new Promise((resolve, reject) => {
+            const request = (url, method, headers = {}, body = '', cookie = '') => new Promise((resolve, reject) => {
                 if (!live()) return reject(new Error('expired'));
                 if (method !== 'GET' && !mutationSubmitted) { mutationSubmitted = true; port.postMessage({kind: 'submitted'}); }
-                requestHandle = GM_xmlhttpRequest({url, method, headers, ...(body === '' ? {} : {data: body}), anonymous, redirect: 'manual', nocache: true,
+                requestHandle = GM_xmlhttpRequest({url, method, headers, ...(body === '' ? {} : {data: body}),
+                    // 官方专用 cookie 参数与 anonymous 一起固定快照，绝不合入浏览器当前会话。
+                    ...(cookie ? {cookie} : {}), anonymous: true, redirect: 'manual', nocache: true,
                     onprogress: event => { if (event.loaded > MAX_BODY || event.total > MAX_BODY) stop('denied'); },
                     onabort: () => reject(new Error('cancelled')), onerror: () => reject(new Error('unavailable')),
                     onload: response => {
@@ -1212,7 +1214,7 @@
                 check(businessScopes.has(destination.scope));
                 clearTimeout(timer); timer = setTimeout(() => stop('unavailable'), upload ? 175000 : 60000);
                 const website = await businessCookies(WWW); check(live());
-                const proof = await request(ME, 'GET', {Cookie: website.header});
+                const proof = await request(ME, 'GET', {}, '', website.header);
                 check(proof.status === 200 && profileId(JSON.parse(proof.body)) === owner);
                 const api = await businessCookies(API); check(live());
                 const apiProof = await request(HISTORY_SELF, 'GET', {Cookie: api.header});

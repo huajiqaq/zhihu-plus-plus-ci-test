@@ -366,7 +366,7 @@ private fun CollectionHtmlExportDialog(
                     Spacer(modifier = Modifier.height(AppDimens.Space12))
                     Text(message)
                 }
-                state.zipFilePath?.takeIf { it.isNotBlank() }?.let { zipFilePath ->
+                state.zipFilePath?.takeIf { state.delivery == null && it.isNotBlank() }?.let { zipFilePath ->
                     Spacer(modifier = Modifier.height(AppDimens.Space8))
                     Text(zipFilePath)
                 }

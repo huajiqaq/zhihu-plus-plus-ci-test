@@ -179,7 +179,8 @@ private external fun makeBusinessBytes(size: Int, at: (Int) -> Int): BusinessByt
         const finish = (kind, status = 0, text = '') => {
             if (settled) return;
             settled = true;
-            if (!trusted()) { kind = 'denied'; status = 0; text = ''; }
+            if (!trusted()) { kind = submitted ? 'uncertain' : 'denied'; status = 0; text = ''; }
+            if (kind !== 'http' && submitted) { kind = 'uncertain'; status = 0; text = ''; }
             clearTimeout(timer);
             window.removeEventListener('pagehide', cancel);
             port1.onmessage = port1.onmessageerror = null;

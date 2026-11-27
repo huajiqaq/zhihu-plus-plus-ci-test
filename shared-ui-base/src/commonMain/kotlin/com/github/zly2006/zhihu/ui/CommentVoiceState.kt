@@ -79,11 +79,12 @@ internal class CommentVoiceState(
     val voiceUploadError: String? get() = voiceUploadErrorText?.invoke()
 }
 
-/** 语音评论的录制、试听和上传；录音与上传结果随 [resolvedContent] 重建。 */
+/** 只在调用方按内容与账号客户端建立的子组合内使用；切 owner 销毁录音和上传，不清除文字草稿。 */
 @Composable
 internal fun rememberCommentVoiceState(
     resolvedContent: NavDestination,
     accountClient: ZhihuAccountClient,
+    paginationEnvironment: ZhihuApiEnvironment,
     isSendingState: State<Boolean>,
     isCurrentAccount: () -> Boolean,
     coroutineScope: CoroutineScope,
@@ -92,13 +93,15 @@ internal fun rememberCommentVoiceState(
     onPickerLaunched: () -> Unit,
 ): CommentVoiceState {
     val isSending by isSendingState
-    val uploadEnvironment = remember(accountClient) {
+    val uploadEnvironment = remember(accountClient, paginationEnvironment) {
         val owner = accountClient
         object : ZhihuApiEnvironment {
             override val accountClient = owner
+
+            override suspend fun handleFetchFailure(tag: String?, error: Exception) =
+                paginationEnvironment.handleFetchFailure(tag, error)
         }
     }
-    fun ownsCurrentAccount(): Boolean = paginationEnvironment.accountClient === accountClient
     val voiceRecorder = key(resolvedContent) { rememberVoiceCommentRecorder() }
     val voicePreviewPlayer = LocalVoiceCommentPlayer.current ?: rememberVoiceCommentPlayer()
     val recordedVoiceState = remember(resolvedContent) { mutableStateOf<RecordedVoiceComment?>(null) }
@@ -173,7 +176,7 @@ internal fun rememberCommentVoiceState(
     }
 
     fun uploadRecordedVoice() {
-        if (isUploadingVoice || isSending || !ownsCurrentAccount()) return
+        if (isUploadingVoice || isSending || !isCurrentAccount()) return
         val recorded = recordedVoice ?: return
         val operation = generation
         voiceUploadError = null
@@ -182,24 +185,24 @@ internal fun rememberCommentVoiceState(
             try {
                 val bytes = voiceRecorder.readBytes(recorded)
                 if (bytes == null || bytes.isEmpty()) {
-                    if (operation == generation && isVoiceScreenActive && ownsCurrentAccount()) {
+                    if (operation == generation && isVoiceScreenActive && isCurrentAccount()) {
                         voiceUploadError = { CommentsStrings.recordingReadFailed }
                         voiceErrorMessage = voiceUploadError?.invoke()
                     }
                     return@launch
                 }
-                if (operation != generation || !isVoiceScreenActive || !ownsCurrentAccount()) return@launch
+                if (operation != generation || !isVoiceScreenActive || !isCurrentAccount()) return@launch
                 val uploaded = uploadVoiceComment(
                     environment = uploadEnvironment,
                     bytes = bytes,
                     durationMs = recorded.durationMs,
                     mimeType = recorded.mimeType,
                 )
-                if (operation == generation && isVoiceScreenActive && ownsCurrentAccount()) uploadedVoiceId = uploaded.voiceId
+                if (operation == generation && isVoiceScreenActive && isCurrentAccount()) uploadedVoiceId = uploaded.voiceId
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (operation == generation && isVoiceScreenActive && ownsCurrentAccount()) {
+                if (operation == generation && isVoiceScreenActive && isCurrentAccount()) {
                     voiceUploadError = { CommentsStrings.voiceUploadFailed(e.message.orEmpty()) }
                     voiceErrorMessage = voiceUploadError?.invoke()
                 }
@@ -216,7 +219,7 @@ internal fun rememberCommentVoiceState(
         recordingJob = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val recorded = voiceRecorder.stop()
-                if (operation != generation || !isVoiceScreenActive || !ownsCurrentAccount()) {
+                if (operation != generation || !isVoiceScreenActive || !isCurrentAccount()) {
                     recorded?.let(voiceRecorder::delete)
                     return@launch
                 }
@@ -248,7 +251,7 @@ internal fun rememberCommentVoiceState(
     val launchVoicePermission = key(resolvedContent, generation) {
         val requestGeneration = generation
         rememberVoiceRecordPermissionRequester(onLaunched = onPickerLaunched) { granted ->
-            if (requestGeneration == generation && isVoiceScreenActive && operationBusy.value && ownsCurrentAccount()) {
+            if (requestGeneration == generation && isVoiceScreenActive && operationBusy.value && isCurrentAccount()) {
                 if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     operationBusy.value = false
                 } else if (granted) {
@@ -257,7 +260,7 @@ internal fun rememberCommentVoiceState(
                     recordingJob = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             if (voiceRecorder.start()) {
-                                if (operation == generation && isVoiceScreenActive && ownsCurrentAccount()) {
+                                if (operation == generation && isVoiceScreenActive && isCurrentAccount()) {
                                     recordingElapsedMs = 0L
                                 } else {
                                     voiceRecorder.cancel()
@@ -285,7 +288,7 @@ internal fun rememberCommentVoiceState(
         }
     }
     val requestVoicePermission: () -> Unit = {
-        if (!exposedRecorder.isBusy && !voiceRecorder.isRecording && !isSending && !isUploadingVoice && ownsCurrentAccount()) {
+        if (!exposedRecorder.isBusy && !voiceRecorder.isRecording && !isSending && !isUploadingVoice && isCurrentAccount()) {
             operationBusy.value = true
             launchVoicePermission()
         }

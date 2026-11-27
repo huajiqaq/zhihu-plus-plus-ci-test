@@ -441,6 +441,7 @@ fun CommentScreen(
         rememberCommentVoiceState(
             resolvedContent = resolvedContent,
             accountClient = commentClient,
+            paginationEnvironment = paginationEnvironment,
             isSendingState = isSendingState,
             isCurrentAccount = { commentAccount.client === commentClient },
             coroutineScope = coroutineScope,
