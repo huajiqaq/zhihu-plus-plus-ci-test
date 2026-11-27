@@ -24,7 +24,12 @@ import javax.inject.Inject
 import org.gradle.jvm.tasks.Jar
 import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.Serializable
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.PosixFilePermissions
 
 val appVersionName = property("app.versionName").toString()
 val desktopPackageVersion = if (appVersionName.count { it == '.' } >= 2) appVersionName else "$appVersionName.0"
@@ -155,8 +160,38 @@ configurations.named("runtimeClasspath") {
 
 val desktopNativePlatform = desktopJavaPlatform()
 val desktopLauncher = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
+val proguardProvidedLibraries = configurations.create("proguardProvidedLibraries") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+configurations.named("compileOnly") { extendsFrom(proguardProvidedLibraries) }
+
+/** provided 注解只用于编译和 Proguard 符号解析，不进入安装包的运行时依赖。 */
+abstract class GenerateProguardProvidedLibraries : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.ABSOLUTE)
+    abstract val libraries: ConfigurableFileCollection
+
+    @get:OutputFile
+    abstract val outputFile: RegularFileProperty
+
+    @TaskAction
+    fun generate() {
+        outputFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(libraries.files.sortedBy { it.name }.joinToString("\n", postfix = "\n") { "-libraryjars '${it.invariantSeparatorsPath}'" })
+        }
+    }
+}
+val generateProguardProvidedLibraries =
+    tasks.register<GenerateProguardProvidedLibraries>("generateProguardProvidedLibraries") {
+        libraries.from(proguardProvidedLibraries)
+        outputFile.set(layout.buildDirectory.file("generated/proguard/provided-libraries.pro"))
+    }
 
 dependencies {
+    // JavaCPP 1.5.14 POM 的 provided 依赖，包含 ConsumerType 和 Export；不引入 Maven 工具。
+    add(proguardProvidedLibraries.name, "org.osgi:osgi.annotation:8.1.0")
     implementation(projects.shared)
     implementation(project(":shared-feature-settings"))
     runtimeOnly(libs.dbus.java.transport.native.unixsocket)
@@ -350,6 +385,28 @@ if (desktopHostOs.startsWith("Windows", ignoreCase = true) || desktopHostOs.star
     }
 }
 
+/** Compose 的 jpackage 输入复制不保留执行位，在最终 app-image 上恢复自产 helper 的权限。 */
+class NormalizePackagedReadingPermissions(private val macos: Boolean) : Action<Task>, Serializable {
+    override fun execute(task: Task) {
+        val packaging = task as AbstractJPackageTask
+        val imageName = packaging.packageName.get() + if (macos) ".app" else ""
+        val resourcesPath = if (macos) "Contents/app/resources" else "lib/app/resources"
+        val helper = packaging.destinationDir.get().asFile.resolve("$imageName/$resourcesPath/reading/zhihu-reading-host").toPath()
+        check(Files.isRegularFile(helper, LinkOption.NOFOLLOW_LINKS)) { "Missing packaged reading helper: $helper" }
+        val permissions = PosixFilePermissions.fromString("rwxr-xr-x")
+        Files.setPosixFilePermissions(helper, permissions)
+        check(Files.getPosixFilePermissions(helper) == permissions && Files.isExecutable(helper)) { "Reading helper is not executable after packaging: $helper" }
+    }
+}
+if (desktopHostOs.startsWith("Linux", ignoreCase = true) || desktopHostOs.startsWith("Mac", ignoreCase = true)) {
+    val macos = desktopHostOs.startsWith("Mac", ignoreCase = true)
+    tasks.withType<AbstractJPackageTask>().configureEach {
+        if (targetFormat == TargetFormat.AppImage) {
+            doLast(NormalizePackagedReadingPermissions(macos))
+        }
+    }
+}
+
 compose.resources {
     packageOfResClass = "com.github.zly2006.zhihu.desktop.resources"
 }
@@ -408,7 +465,7 @@ compose.desktop {
         buildTypes.release.proguard {
             isEnabled.set(true)
             optimize.set(false)
-            configurationFiles.from(project.file("proguard-release.pro"))
+            configurationFiles.from(project.file("proguard-release.pro"), generateProguardProvidedLibraries.flatMap { it.outputFile })
         }
 
         nativeDistributions {

@@ -52,7 +52,7 @@ internal expect fun appleReadingAudioSession(
     awaitSuspended: suspend () -> Unit,
 ): AppleReadingAudioSession
 
-internal class AppleReadingSpeechEngine(private val scope: CoroutineScope) : NSObject(), ReadingSpeechEngine, AVSpeechSynthesizerDelegateProtocol {
+internal class AppleReadingSpeechEngine(private val scope: CoroutineScope) : ReadingSpeechEngine {
     override var listener: ReadingSpeechListener? = null
     override var label = ""
         private set
@@ -65,6 +65,30 @@ internal class AppleReadingSpeechEngine(private val scope: CoroutineScope) : NSO
     private var closed = false
     private var suspension: Pair<AVSpeechUtterance, CompletableDeferred<Unit>>? = null
     private var audioReleaseGeneration = 0L
+    // AVSpeechSynthesizer 的 delegate 为弱引用，必须由引擎持有独立的 ObjC 对象。
+    private val speechDelegate = object : NSObject(), AVSpeechSynthesizerDelegateProtocol {
+        @ObjCSignatureOverride
+        override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didStartSpeechUtterance: AVSpeechUtterance) {
+            dispatch(didStartSpeechUtterance) { listener?.onStarted(it) }
+        }
+
+        @ObjCSignatureOverride
+        override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didPauseSpeechUtterance: AVSpeechUtterance) {
+            confirmSuspended(didPauseSpeechUtterance)
+        }
+
+        @ObjCSignatureOverride
+        override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didFinishSpeechUtterance: AVSpeechUtterance) {
+            confirmSuspended(didFinishSpeechUtterance)
+            dispatch(didFinishSpeechUtterance) { active = null; listener?.onFinished(it) }
+        }
+
+        @ObjCSignatureOverride
+        override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didCancelSpeechUtterance: AVSpeechUtterance) {
+            confirmSuspended(didCancelSpeechUtterance)
+            dispatch(didCancelSpeechUtterance) { active = null; listener?.onInterrupted(false) }
+        }
+    }
     private val audio = appleReadingAudioSession({ listener }, ::resetSynthesizer, ::awaitSuspended)
     private val media = AppleReadingMediaSession { command -> scope.launch { if (!closed) listener?.onCommand(command) } }
 
@@ -88,7 +112,7 @@ internal class AppleReadingSpeechEngine(private val scope: CoroutineScope) : NSO
         synthesizer?.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
         synthesizer = if (closed) null else AVSpeechSynthesizer().also {
             audio.configure(it)
-            it.delegate = this
+            it.delegate = speechDelegate
         }
     }
 
@@ -161,28 +185,6 @@ internal class AppleReadingSpeechEngine(private val scope: CoroutineScope) : NSO
         synthesizer?.delegate = null
         synthesizer = null
         listener = null
-    }
-
-    @ObjCSignatureOverride
-    override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didStartSpeechUtterance: AVSpeechUtterance) {
-        dispatch(didStartSpeechUtterance) { listener?.onStarted(it) }
-    }
-
-    @ObjCSignatureOverride
-    override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didPauseSpeechUtterance: AVSpeechUtterance) {
-        confirmSuspended(didPauseSpeechUtterance)
-    }
-
-    @ObjCSignatureOverride
-    override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didFinishSpeechUtterance: AVSpeechUtterance) {
-        confirmSuspended(didFinishSpeechUtterance)
-        dispatch(didFinishSpeechUtterance) { active = null; listener?.onFinished(it) }
-    }
-
-    @ObjCSignatureOverride
-    override fun speechSynthesizer(synthesizer: AVSpeechSynthesizer, didCancelSpeechUtterance: AVSpeechUtterance) {
-        confirmSuspended(didCancelSpeechUtterance)
-        dispatch(didCancelSpeechUtterance) { active = null; listener?.onInterrupted(false) }
     }
 
     private fun confirmSuspended(utterance: AVSpeechUtterance) {

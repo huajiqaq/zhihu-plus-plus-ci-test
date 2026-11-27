@@ -21,7 +21,8 @@ import Foundation
 import MediaPlayer
 
 // Only fixed JSON commands are accepted. Article text is never evaluated as code.
-final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
+@MainActor
+final class ReadingHost: NSObject, @preconcurrency AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var voice: AVSpeechSynthesisVoice?
     private var speed: Float = 1
@@ -42,7 +43,18 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
         FileHandle.standardOutput.write(Data([10]))
     }
 
-    func receive(_ message: [String: Any]) {
+    func receive(line: String) {
+        guard line.utf8.count <= 262144, let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            emit(["event": "error", "message": "Invalid speech protocol"])
+            close()
+            NSApplication.shared.terminate(nil)
+            return
+        }
+        receive(message)
+    }
+
+    private func receive(_ message: [String: Any]) {
         let command = message["command"] as? String ?? ""
         switch command {
         case "initialize":
@@ -130,10 +142,13 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
         guard hasSession else { clearMedia(); return }
         let commands = MPRemoteCommandCenter.shared()
         if targets.isEmpty {
-            func register(_ remote: MPRemoteCommand, _ action: @escaping () -> String) {
+            func register(_ remote: MPRemoteCommand, _ action: @escaping @MainActor @Sendable () -> String) {
                 let target = remote.addTarget { [weak self] _ in
-                    guard let self = self, self.hasSession else { return .commandFailed }
-                    DispatchQueue.main.async { self.emit(["event": "command", "action": action()]) }
+                    guard let self = self else { return .commandFailed }
+                    DispatchQueue.main.async {
+                        guard self.hasSession else { return }
+                        self.emit(["event": "command", "action": action()])
+                    }
                     return .success
                 }
                 targets.append((remote, target))
@@ -175,18 +190,15 @@ final class ReadingHost: NSObject, AVSpeechSynthesizerDelegate {
     }
 }
 
-let application = NSApplication.shared
-application.setActivationPolicy(.prohibited)
-let host = ReadingHost()
-DispatchQueue.global(qos: .userInitiated).async {
-    while let line = readLine() {
-        guard line.utf8.count <= 262144, let data = line.data(using: .utf8),
-              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            DispatchQueue.main.async { host.emit(["event": "error", "message": "Invalid speech protocol"]); host.close(); application.terminate(nil) }
-            return
+MainActor.assumeIsolated {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.prohibited)
+    let host = ReadingHost()
+    DispatchQueue.global(qos: .userInitiated).async {
+        while let line = readLine() {
+            DispatchQueue.main.async { host.receive(line: line) }
         }
-        DispatchQueue.main.async { host.receive(message) }
+        DispatchQueue.main.async { host.close(); NSApplication.shared.terminate(nil) }
     }
-    DispatchQueue.main.async { host.close(); application.terminate(nil) }
+    application.run()
 }
-application.run()

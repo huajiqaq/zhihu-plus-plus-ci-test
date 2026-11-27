@@ -71,10 +71,29 @@ def package_metadata(library):
 
 
 def bundle_reading_libraries(appdir):
-    helpers = list(appdir.glob('lib/app/resources/reading/zhihu-reading-host'))
-    if len(helpers) != 1 or not os.access(helpers[0], os.X_OK):
-        raise RuntimeError('Expected an executable reading helper in the Linux jpackage resources')
-    helper = helpers[0]
+    # Compose flattens appResourcesRootDir/common before jpackage copies it into lib/app/resources.
+    helper = appdir / 'lib/app/resources/reading/zhihu-reading-host'
+    if not helper.is_file() or helper.is_symlink():
+        candidates = [
+            f'{path.relative_to(appdir)} (mode={oct(path.lstat().st_mode & 0o7777)}, executable={os.access(path, os.X_OK)})'
+            for path in sorted(appdir.rglob('zhihu-reading-host'))
+        ]
+        raise RuntimeError(
+            f'Expected a regular reading helper at {helper.relative_to(appdir)}; '
+            f'file_exists={helper.is_file()}; packaged helper paths={candidates}'
+        )
+    with helper.open('rb') as stream:
+        header = stream.read(20)
+    if (len(header) != 20 or header[:7] != b'\x7fELF\x02\x01\x01'
+            or header[16:18] not in (b'\x02\x00', b'\x03\x00') or header[18:20] != b'\x3e\x00'):
+        raise RuntimeError(f'Expected an x86_64 ELF executable reading helper: {helper.relative_to(appdir)}')
+    # Compose's File.copyTo copies resource bytes, not POSIX modes; normalize only this validated app-owned executable.
+    original_mode = helper.stat().st_mode & 0o7777
+    if original_mode != 0o755:
+        helper.chmod(0o755)
+        print(f'Normalized {helper.relative_to(appdir)} mode {oct(original_mode)} -> 0o755', flush=True)
+    if not os.access(helper, os.X_OK):
+        raise RuntimeError(f'Reading helper is still not executable: {helper.relative_to(appdir)}')
     libraries = helper.parent / 'lib'
     licenses = helper.parent / 'licenses'
     libraries.mkdir()

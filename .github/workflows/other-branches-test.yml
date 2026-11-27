@@ -184,6 +184,38 @@ jobs:
           /usr/bin/codesign --verify --deep --strict "$app"
           mkdir -p desktopApp/build/upload
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" 'desktopApp/build/upload/zhihu++-desktop-macos-arm64.app.zip'
+      - name: Show jpackage build output after failure
+        if: failure()
+        shell: bash
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          root = Path('desktopApp/build/compose/logs')
+          for pattern in ('jpackage-*-err.txt', 'jpackage-*-out.txt'):
+              for path in sorted(root.rglob(pattern)):
+                  if not path.is_file() or path.is_symlink():
+                      continue
+                  print(f'--- {path.as_posix()} ---', flush=True)
+                  with path.open('rb') as stream:
+                      data = stream.read(131073)
+                  for line in data[:131072].decode('utf-8', errors='replace').splitlines():
+                      print('  ' + line)
+                  if len(data) > 131072:
+                      print('  [Console excerpt limited to 128 KiB; complete build output is in the diagnostics artifact.]')
+          PY
+      - name: Upload desktop packaging diagnostics after failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.target }}-diagnostics-${{ github.run_attempt }}
+          # Only compiler/packager output and generated arguments; never application logs or the whole tmp tree.
+          path: |
+            desktopApp/build/compose/logs/**
+            desktopApp/build/compose/tmp/*.args.txt
+            desktopApp/build/compose/tmp/**/root-config.pro
+            desktopApp/build/compose/tmp/**/jars-config.pro
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.target }}
