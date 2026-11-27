@@ -496,8 +496,15 @@ compose.desktop {
             )
 
             macOS {
+                val buildVersion = providers.gradleProperty("app.versionCode").get().toInt().also { require(it > 0) }
+                // jpackage 要求正首段版本；仅 Mac 以构建号打包，末尾 plist key 保留应用展示版本。
+                packageVersion = "$buildVersion.0.0"
+                packageBuildVersion = buildVersion.toString()
                 infoPlist {
-                    extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>录制语音输入并转换为文字。</string>"
+                    extraKeysRawXml = """
+                        <key>CFBundleShortVersionString</key><string>$appVersionName</string>
+                        <key>NSMicrophoneUsageDescription</key><string>录制语音输入并转换为文字。</string>
+                    """.trimIndent()
                 }
             }
             linux {
